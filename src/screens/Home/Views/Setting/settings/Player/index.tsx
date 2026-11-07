@@ -17,6 +17,9 @@ import IsEnableAutoToggleSource from './IsEnableAutoToggleSource'
 import ToggleSourceMaxRetry from './ToggleSourceMaxRetry'
 import IsEnableFailureStrategy from './IsEnableFailureStrategy'
 import FailureStrategy from './FailureStrategy'
+import PlaybackStrategySelector from './PlaybackStrategySelector'
+import AutoTogglePlatform from './AutoTogglePlatform'
+import ParticipatingSources from './ParticipatingSources'
 import IsAutoPlayOnReturn from './IsAutoPlayOnReturn'
 import { useI18n } from '@/lang'
 
@@ -36,8 +39,12 @@ export default memo(() => {
       <IsShowLyricRoma />
       <IsS2T />
       <ClearCache />
+      {/* 自动切换策略（复刻 KMusic 设置，按截图分组顺序排列） */}
+      <PlaybackStrategySelector />
       <IsEnableAutoToggleSource />
       <ToggleSourceMaxRetry />
+      <ParticipatingSources />
+      <AutoTogglePlatform />
       <IsEnableFailureStrategy />
       <FailureStrategy />
       <PlayHighQuality />

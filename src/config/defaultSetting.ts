@@ -38,6 +38,7 @@ const defaultSetting: LX.AppSetting = {
     nav_subscribed_albums: true,
     nav_webdav: true,
     nav_tx_daily_rec: true,
+    nav_play_stats: true,
   },
 
   'common.navOrder': [
@@ -54,6 +55,7 @@ const defaultSetting: LX.AppSetting = {
     'nav_songlist',
     'nav_top',
     'nav_webdav',
+    'nav_play_stats',
     'nav_setting',
   ],
 
@@ -104,8 +106,20 @@ const defaultSetting: LX.AppSetting = {
   'player.toggleSourceMaxRetry': 5,
   'player.enableFailureStrategy': false,
   'player.failureStrategy': ['lowerQuality', 'togglePlatform', 'playNext', 'toggleSource'],
+  // 自动切换策略（复刻 KMusic 设置）
+  'player.playbackStrategy': 'qualityFirstAllowDowngrade',
+  'player.enableAutoTogglePlatform': true,
+  'player.platformPriority': ['kg', 'qs', 'tx', 'kw', 'wy', 'mg'],
+  // 参与自动换音源的自定义音源脚本 id 顺序。
+  // null = 未自定义（沿用原有行为：全部参与）；数组 = 按此顺序参与，未列入的不参与。
+  'player.participatingApiSources': null,
 
   'playDetail.isCoverSpin': true,
+  // 播放界面外观（复刻 KMusic 主题设置）
+  'playDetail.coverShape': 'circle',
+  // 默认毛玻璃卡片（复刻 KMusic 播放页卡片观感）；可在「设置 → 主题 → 播放界面」切回简约/柔雾氛围
+  'playDetail.nowPlayingStyle': 'glass',
+  'playDetail.floatingPlayerShape': 'rounded',
   'playDetail.style.align': 'center',
   'playDetail.style.miniLyricAlign': 'center',
   'playDetail.style.coverSize': 100,

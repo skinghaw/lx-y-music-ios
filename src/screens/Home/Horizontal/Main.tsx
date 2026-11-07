@@ -11,6 +11,7 @@ import MyPlaylist from '../Views/MyPlaylist'
 import SubscribedAlbums from "@/screens/Home/Views/SubscribedAlbums"
 import FollowedArtists from "@/screens/Home/Views/FollowedArtists"
 import PlayHistory from '../Views/PlayHistory'
+import PlayStats from '../Views/PlayStats'
 import WebDAV from '../Views/WebDAV'
 
 import LocalDownload from '../Views/LocalDownload'
@@ -37,6 +38,8 @@ const Main = () => {
     switch (id) {
       case 'nav_play_history':
         return <PlayHistory />
+      case 'nav_play_stats':
+        return <PlayStats />
       case 'nav_daily_rec':
         return <DailyRec />
       case 'nav_tx_daily_rec':

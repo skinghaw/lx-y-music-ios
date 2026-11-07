@@ -626,9 +626,21 @@ export const getUserDefinedSourceList = (
   // 2) 换源期间 common.apiSource 被写成非法值，并行的歌词 / 封面 / 预加载请求全部失败。
   // 因此这里只返回用户导入的自定义音源。
   // 排序：当前音源放最后 —— 先试其它脚本，最后再重试当前脚本（故障可能是瞬时的）。
-  return userApiState.list
+  const base = userApiState.list
     .filter(api => /^user_api/.test(api.id) && api.id !== excludeSourceId)
     .map(api => ({ id: api.id, name: api.name }))
+
+  // 「自动换音源 → 参与音源与顺序」：null/undefined 表示未自定义，沿用原有行为（全部参与）。
+  const participating = settingState.setting['player.participatingApiSources'] as string[] | null | undefined
+  if (Array.isArray(participating)) {
+    const orderMap: Record<string, number> = {}
+    participating.forEach((id, index) => { orderMap[id] = index })
+    return base
+      .filter(api => orderMap[api.id] !== undefined)
+      .sort((a, b) => orderMap[a.id] - orderMap[b.id])
+  }
+
+  return base
     .sort((a, b) => (a.id === currentSource ? 1 : 0) - (b.id === currentSource ? 1 : 0))
 }
 

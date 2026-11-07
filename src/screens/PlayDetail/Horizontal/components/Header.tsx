@@ -11,6 +11,7 @@ import commonState from '@/store/common/state'
 import CommentBtn from './CommentBtn'
 import Btn from './Btn'
 import SettingPopup, { type SettingPopupType } from '../../components/SettingPopup'
+import SourceQualityBadge from '../../components/SourceQualityBadge'
 import { handleShowArtistDetail } from '@/components/OnlineList/listAction'
 
 export const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
@@ -89,10 +90,13 @@ const Title = () => {
     <View style={styles.titleContent}>
       {musicInfo ? (
         <>
-          <Text numberOfLines={1} style={styles.title} size={14}>
-            {musicInfo.name}
-            {musicInfo.alias ? <Text color={theme['c-font-label']}> ({musicInfo.alias})</Text> : null}
-          </Text>
+          <View style={styles.titleRow}>
+            <Text numberOfLines={1} style={styles.title} size={14}>
+              {musicInfo.name}
+              {musicInfo.alias ? <Text color={theme['c-font-label']}> ({musicInfo.alias})</Text> : null}
+            </Text>
+            <SourceQualityBadge inline />
+          </View>
           {singerRender}
         </>
       ) : null}
@@ -144,8 +148,13 @@ const styles = StyleSheet.create({
     // alignItems: 'center',
     justifyContent: 'center',
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   title: {
     // flex: 1,
+    flexShrink: 1,
     // textAlign: 'center',
   },
   icon: {

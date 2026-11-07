@@ -10,6 +10,8 @@ import PageContent from '@/components/PageContent'
 import commonState, { type InitState as CommonState } from '@/store/common/state'
 
 import Pic from './Pic'
+import MistBackground from '../components/MistBackground'
+import GlassCard from '../components/GlassCard'
 // import ControlBtn from './ControlBtn'
 import Lyric from './Lyric'
 import Player from './Player'
@@ -80,6 +82,10 @@ export default memo(({ componentId }: { componentId: string }) => {
     <PageContent>
       <StatusBar />
       <View style={{ ...styles.container, paddingTop: statusBarHeight }}>
+        {/* 柔雾氛围背景（播放页样式设置，绝对定位在最底层） */}
+        <MistBackground />
+        {/* 毛玻璃卡片底板（仅「毛玻璃卡片」样式生效；纯背景层，不拦截手势） */}
+        <GlassCard />
         <View style={{ ...styles.left, marginLeft: cutoutLeft }}>
           <Header />
           <View style={styles.leftContent}>

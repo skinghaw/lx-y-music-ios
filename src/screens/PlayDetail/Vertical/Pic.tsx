@@ -42,6 +42,8 @@ export default memo(({ componentId }: { componentId: string }) => {
   const statusBarHeight = useStatusbarHeight();
   const isPlay = useIsPlay();
   const isCoverSpin = useSettingValue('playDetail.isCoverSpin');
+  // 海报形状（复刻 KMusic 主题设置）：circle 圆形 / rounded 圆角 / square 方形
+  const coverShape = useSettingValue('playDetail.coverShape') as string;
 
   // 封面 URL：playerMusicInfo.pic 已兼容在线 + 下载两种来源（playInfo.ts setPlayerMusicInfo）。
   // 同时兜底 playMusicInfo.musicInfo.meta.picUrl，保证和参考版 e58d1ab1 的数据入口一致。
@@ -208,7 +210,18 @@ export default memo(({ componentId }: { componentId: string }) => {
     }
   };
 
-  const radius = size / 2;
+  const radius = useMemo(() => {
+    switch (coverShape) {
+      case 'rounded':
+        // 圆角：约为边长的 8%，视觉上接近 iOS 的连续圆角卡片
+        return size * 0.08
+      case 'square':
+        return 0
+      case 'circle':
+      default:
+        return size / 2
+    }
+  }, [coverShape, size]);
   // 外层圆形容器：只负责固定尺寸与定位，**不做 overflow 裁切**。
   // iOS 上 overflow:'hidden'(clipsToBounds) 的祖先 + 带 transform 的后代
   // 会被错误剔除出渲染树（封面白屏的根因）。圆形效果完全由封面自身的

@@ -44,6 +44,8 @@ export const storageDataPrefix = {
   listScrollPosition: '@list_scroll_position',
   listPrevSelectId: '@list_prev_select_id',
   playHistory: '@play_history',
+  // 听歌报告统计（KMusic 备份导入的统计快照）
+  playStats: '@play_stats',
 
   lyric: '@lyric__',
   musicUrl: '@music_url__',
@@ -117,6 +119,7 @@ export const NAV_MENUS = [
   { id: 'nav_webdav', icon: 'svg:onedrive' },
   { id: 'nav_local_download', icon: 'download-2' },
   { id: 'nav_play_history', icon: 'music_time' },
+  { id: 'nav_play_stats', icon: 'svg:heartbeat' },
   { id: 'nav_setting', icon: 'setting' },
 ] as const
 

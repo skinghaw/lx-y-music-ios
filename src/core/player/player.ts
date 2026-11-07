@@ -48,12 +48,35 @@ let consecutiveLoadFailures = 0
 
 // 播放失败「切换平台」策略的平台尝试顺序：企鹅(tx) → 网易(wy) → 酷狗(kg) → 酷我(kw) → 咪咕(mg)
 // 仅作用于 executeFailureStrategy 的 togglePlatform 分支，不影响侧边栏/搜索等 UI 的平台顺序。
+// 默认顺序（当用户未自定义 player.platformPriority 时使用）。
 const FAILURE_TOGGLE_PLATFORM_PRIORITY: Record<string, number> = {
   tx: 0,
   wy: 1,
   kg: 2,
   kw: 3,
   mg: 4,
+}
+
+// 把平台 id（kw/kg/tx/...）转成用户可读的中文名：优先 i18n 别名，找不到则回退大写 id。
+// 用于状态栏提示，避免出现「切换到 kg 成功」这种英文 id。
+const getSourceLabel = (source: string): string => {
+  if (!source) return ''
+  const key = `source_alias_${source}`
+  const alias = global.i18n.t(key as any)
+  return alias && alias !== key ? alias : source.toUpperCase()
+}
+
+// 读取「自动换平台」的用户自定义平台顺序（设置 → 播放设置 → 自动换平台）。
+// 返回各平台的下标优先级；未列入列表的平台返回 undefined（表示不参与）。
+const getPlatformPriorityMap = (): Record<string, number> => {
+  const custom = settingState.setting['player.platformPriority'] as string[] | undefined
+  // 数组即视为「用户已自定义」：空数组返回空 map（无平台参与换平台）。
+  if (Array.isArray(custom)) {
+    const map: Record<string, number> = {}
+    custom.forEach((id, index) => { map[id] = index })
+    return map
+  }
+  return FAILURE_TOGGLE_PLATFORM_PRIORITY
 }
 
 const diffCurrentMusicInfo = (curMusicInfo: LX.Music.MusicInfo | LX.Download.ListItem): boolean => {
@@ -153,15 +176,26 @@ export const executeFailureStrategy = async (
           console.log('[播放策略] [切换平台] 非在线歌曲，跳过')
           break
         }
+        // 用户可在「自动换平台」中关闭此策略
+        if (settingState.setting['player.enableAutoTogglePlatform'] === false) {
+          console.log('[播放策略] [切换平台] 用户已关闭自动换平台，跳过')
+          break
+        }
         try {
           setStatusText('尝试切换平台...')
           let otherSources = await getOtherSource(musicInfo)
-          // 按目标顺序重排切换平台尝试顺序：企鹅 → 网易 → 酷狗 → 酷我 → 咪咕
-          otherSources = [...otherSources].sort((a, b) => {
-            const pa = FAILURE_TOGGLE_PLATFORM_PRIORITY[a.source] ?? Number.MAX_SAFE_INTEGER
-            const pb = FAILURE_TOGGLE_PLATFORM_PRIORITY[b.source] ?? Number.MAX_SAFE_INTEGER
-            return pa - pb
-          })
+          // 按用户自定义平台顺序（player.platformPriority）重排；未列入的平台不参与。
+          // 注意：只要 platformPriority 是数组就按自定义处理（空数组 = 用户把平台全部移除，不参与换平台），
+          // 不能因为长度为 0 就回退到默认全平台，否则「全部移除」会变成「全部参与」。
+          const priorityMap = getPlatformPriorityMap()
+          const useCustomOrder = Array.isArray(settingState.setting['player.platformPriority'])
+          otherSources = [...otherSources]
+            .filter((s) => !useCustomOrder || priorityMap[s.source] !== undefined)
+            .sort((a, b) => {
+              const pa = priorityMap[a.source] ?? Number.MAX_SAFE_INTEGER
+              const pb = priorityMap[b.source] ?? Number.MAX_SAFE_INTEGER
+              return pa - pb
+            })
           console.log('[播放策略] [切换平台] 可用其他平台(已按优先级排序):', otherSources.map((s) => s.source))
           for (const source of otherSources) {
             if (global.lx.isPlayedStop || currentMusicInfo?.id != playerState.playMusicInfo.musicInfo?.id) {
@@ -169,7 +203,7 @@ export const executeFailureStrategy = async (
               return null
             }
             try {
-              setStatusText(`尝试切换平台 ${source.source}`)
+              setStatusText(`尝试切换平台 ${getSourceLabel(source.source)}`)
               console.log('[播放策略] [切换平台] >>> 正在尝试平台:', source.source, '| 歌曲:', source.name, '| 歌手:', source.singer)
               const url = await getMusicUrl({
                 musicInfo: source,
@@ -185,7 +219,7 @@ export const executeFailureStrategy = async (
                 }
                 triedUrls!.add(url)
                 console.log('[播放策略] [切换平台] 成功! 平台:', source.source)
-                setStatusText(`切换到 ${source.source} 成功`)
+                setStatusText(`切换到 ${getSourceLabel(source.source)} 成功`)
                 return { url, index: i }
               }
               if (url) {

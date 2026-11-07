@@ -8,6 +8,7 @@ import Badge, { type BadgeType } from '@/components/common/Badge'
 import { createStyle } from '@/utils/tools'
 
 // 平台英文缩写映射（用户指定：酷狗=KG，网易=WY，企鹅=QQ，酷我=KW，咪咕=MG）
+// key 必须与 musicSdk 里的音源 id 一致（kw/kg/tx/wy/mg/bilibili/git/qs）。
 const SOURCE_ABBR: Record<string, string> = {
   kg: 'KG',
   wy: 'WY',
@@ -16,9 +17,8 @@ const SOURCE_ABBR: Record<string, string> = {
   mg: 'MG',
   qs: 'QS',
   local: '本地',
-  xm: 'XM',
   bilibili: 'BILI',
-  gitee: 'GITEE',
+  git: 'GIT',
 }
 
 function getQualityBadge(quality: string, t: (k: string) => string): { label: string, type: BadgeType } {
@@ -44,7 +44,9 @@ function getQualityBadge(quality: string, t: (k: string) => string): { label: st
   }
 }
 
-export default memo(() => {
+// inline = true 时用于「歌名同一行」的紧凑排布（横屏/iPad 播放页头部），
+// 否则用于竖屏播放页歌名下方独立一行。
+export default memo(({ inline = false }: { inline?: boolean }) => {
   const t = useI18n()
   const playMusicInfo = usePlayMusicInfo()
   const playQuality = useSettingValue('player.playQuality')
@@ -70,7 +72,7 @@ export default memo(() => {
   if (!musicInfo) return null
 
   return (
-    <View style={styles.row}>
+    <View style={inline ? styles.rowInline : styles.row}>
       <Badge type="tertiary">{abbr}</Badge>
       {qualityBadge ? <Badge type={qualityBadge.type}>{qualityBadge.label}</Badge> : null}
     </View>
@@ -82,5 +84,11 @@ const styles = createStyle({
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 4,
+  },
+  rowInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+    marginLeft: 6,
   },
 })

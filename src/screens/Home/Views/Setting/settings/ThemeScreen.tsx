@@ -13,12 +13,14 @@ import CustomBg from './Theme/CustomBg'
 import PicOpacity from './Theme/PicOpacity'
 import SectionOpacity from './Theme/SectionOpacity'
 import SubContainerOpacity from './Theme/SubContainerOpacity'
+import PlayInterface from './Theme/PlayInterface'
 
 export default memo(() => {
   const t = useI18n()
 
   return (
     <Section title={t('setting_theme')} sectionId="setting_theme">
+      <PlayInterface />
       <Theme />
       <ThemeMode />
       <IsDynamicBg />

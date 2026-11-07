@@ -21,6 +21,7 @@ import SubscribedAlbums from '../Views/SubscribedAlbums';
 import {NAV_MENUS, NAV_GROUPS, type NAV_ID_Type, getEffectiveFlatOrder} from "@/config/constant.ts";
 import {useSettingValue} from "@/store/setting/hook.ts";
 import PlayHistory from '../Views/PlayHistory'
+import PlayStats from '../Views/PlayStats'
 import { useTheme } from '@/store/theme/hook'
 import WebDAV from '../Views/WebDAV'
 
@@ -130,6 +131,25 @@ const PlayHistoryOverlay = () => {
 const isMenuVisible = (id: NAV_ID_Type, navStatus: Partial<Record<NAV_ID_Type, boolean>>) => (
   id !== 'nav_play_history' && (id === 'nav_setting' || (navStatus[id] ?? true))
 )
+
+// 听歌报告页（复刻 KMusic 的听歌统计）
+const PlayStatsPage = () => {
+  const [visible, setVisible] = useState(commonState.navActiveId == 'nav_play_stats')
+  const component = useMemo(() => <PlayStats />, [])
+  useEffect(() => {
+    const handleNavIdUpdate = (id: CommonState['navActiveId']) => {
+      requestAnimationFrame(() => {
+        setVisible(id == 'nav_play_stats')
+      })
+    }
+    global.state_event.on('navActiveIdUpdated', handleNavIdUpdate)
+    return () => {
+      global.state_event.off('navActiveIdUpdated', handleNavIdUpdate)
+    }
+  }, [])
+
+  return visible ? component : null
+}
 const LeaderboardPage = () => {
   const [visible, setVisible] = useState(commonState.navActiveId == 'nav_top')
   const component = useMemo(() => <Leaderboard />, [])
@@ -745,6 +765,7 @@ const Main = () => {
       nav_tx_playlist: <TXPlaylistPage />,
       nav_kg_playlist: <KgPlaylistPage />,
       nav_kg_daily_rec: <KgDailyRecPage />,
+      nav_play_stats: <PlayStatsPage />,
       nav_setting: <SettingPage />,
     };
 

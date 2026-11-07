@@ -16,6 +16,8 @@ export default memo(({ componentId }: { componentId: string }) => {
   const statusBarHeight = useStatusbarHeight();
   const isPlay = useIsPlay();
   const isCoverSpin = useSettingValue('playDetail.isCoverSpin');
+  // 海报形状（复刻 KMusic 主题设置）：circle 圆形 / rounded 圆角 / square 方形
+  const coverShape = useSettingValue('playDetail.coverShape') as string;
   const coverSizeRaw = useSettingValue('playDetail.style.coverSize');
   const coverSize = typeof coverSizeRaw === 'number' && !isNaN(coverSizeRaw) ? coverSizeRaw : 100;
   const spinValue = useRef(new Animated.Value(0)).current;
@@ -91,7 +93,11 @@ export default memo(({ componentId }: { componentId: string }) => {
     );
     baseWidth -= baseWidth * (global.lx.fontSize - 1) * 0.3;
     const imgWidth = baseWidth * (coverSize / 100);
-    const radius = isCoverSpin ? imgWidth / 2 : 4;
+    const radius = coverShape === 'circle'
+      ? imgWidth / 2
+      : coverShape === 'square'
+        ? 0
+        : imgWidth * 0.08;
     return {
       width: imgWidth,
       height: imgWidth,
@@ -101,7 +107,7 @@ export default memo(({ componentId }: { componentId: string }) => {
       backgroundColor: 'transparent',
       overflow: 'hidden',
     };
-  }, [winWidth, winHeight, statusBarHeight, isCoverSpin, coverSize]);
+  }, [winWidth, winHeight, statusBarHeight, coverShape, coverSize]);
 
   const imageStyle = useMemo(() => ({
     width: '100%',

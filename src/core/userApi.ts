@@ -36,6 +36,15 @@ export const setUserApiList: (typeof action)['setUserApiList'] = (list) => {
 export const importUserApi = async (script: string) => {
   const info = await addUserApi(script)
   action.addUserApi(info)
+  // 「自动换音源 → 参与音源与顺序」：新导入默认加入（仅当用户已自定义过顺序时追加）
+  try {
+    const settingState = (await import('@/store/setting/state')).default
+    const current = settingState.setting['player.participatingApiSources'] as string[] | null | undefined
+    if (Array.isArray(current) && !current.includes(info.id)) {
+      const { updateSetting } = await import('@/core/common')
+      updateSetting({ 'player.participatingApiSources': [...current, info.id] })
+    }
+  } catch {}
 }
 
 export const removeUserApi = async (ids: string[]) => {

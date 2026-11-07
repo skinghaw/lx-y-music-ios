@@ -1,3 +1,5 @@
+import kmusicTheme from './kmusicTheme'
+
 export default [
   {
     "id": "green",
@@ -4046,5 +4048,6 @@ export default [
         "c-liked": "#ef4444"
       }
     }
-  }
+  },
+  kmusicTheme
 ] as const
