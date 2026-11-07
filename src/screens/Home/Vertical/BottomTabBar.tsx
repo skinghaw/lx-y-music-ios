@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo } from 'react'
 
-import { View, TouchableOpacity, StyleSheet } from 'react-native'
+import { View, TouchableOpacity, StyleSheet, useWindowDimensions } from 'react-native'
 
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
@@ -59,6 +59,10 @@ export default memo(({
   const t = useI18n()
   const activeId = useNavActiveId()
   const { keyboardShown } = useKeyboard()
+  // iPad 上按手机尺寸画会显得过小，按窗口宽度放大一档
+  const isPad = useWindowDimensions().width >= 700
+  const iconSize = isPad ? 26 : 22
+  const labelSize = isPad ? 12 : 10
 
   // 未登录网易云时「每日推荐」是空页，此时「推荐」tab 回退到排行榜，
   // 避免用户进来第一屏就是空白。
@@ -93,8 +97,8 @@ export default memo(({
             activeOpacity={0.6}
             onPress={() => handlePress(tab)}
           >
-            <TabIcon icon={tab.icon} size={22} color={color} />
-            <Text style={styles.label} size={10} color={color} numberOfLines={1}>
+            <TabIcon icon={tab.icon} size={iconSize} color={color} />
+            <Text style={styles.label} size={labelSize} color={color} numberOfLines={1}>
               {t(tab.labelKey)}
             </Text>
           </TouchableOpacity>
