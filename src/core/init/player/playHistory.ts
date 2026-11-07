@@ -1,5 +1,6 @@
 import playerState from '@/store/player/state'
 import { addPlayHistory } from '@/core/player/playHistory'
+import { recordPlayStats } from '@/core/playStats'
 import { LIST_IDS } from '@/config/constant'
 import listState from '@/store/list/state'
 
@@ -35,6 +36,12 @@ export default () => {
       playTime: progress.nowPlayTime,
       maxTime: progress.maxPlayTime,
       listId: currentListId,
+    })
+    // 听歌报告实时累计：与播放历史同一触发点，保证两边口径一致（每首只记一次）。
+    void recordPlayStats({
+      name: currentMusicInfo.name ?? '',
+      artist: currentMusicInfo.singer ?? '',
+      seconds: progress.nowPlayTime,
     })
   }
 

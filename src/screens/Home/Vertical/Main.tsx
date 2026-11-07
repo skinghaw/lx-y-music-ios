@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react'
-import {Keyboard, View} from 'react-native'
+import {Keyboard, View, useWindowDimensions} from 'react-native'
 import Search from '../Views/Search'
 import SongList from '../Views/SongList'
 import Mylist from '../Views/Mylist'
@@ -605,7 +605,18 @@ const SettingPage = () => {
 
 const Main = () => {
   const pagerViewRef = useRef<ComponentRef<typeof PagerView>>(null);
+  const { width: winWidth } = useWindowDimensions()
   const [activeNavId, setActiveNavIdState] = useState(commonState.navActiveId)
+
+  // iPad 竖屏下页面会被拉到 1024pt 全宽，列表/卡片被摊平后非常空。
+  // 这里给内容区加一个最大宽度约束并居中（左右留白），保持手机上的卡片式比例。
+  // 只作用于 content 区域，不动 PagerView 本身，避免影响分页手势。
+  const responsivePageStyle = useMemo(() => {
+    if (winWidth < 700) return undefined
+    const side = Math.max(0, (winWidth - 600) / 2)
+    return { paddingHorizontal: side }
+  }, [winWidth])
+
   const navStatus = useSettingValue('common.navStatus');
   const navOrder = useSettingValue('common.navOrder');
   const navFlatOrder = useSettingValue('common.navFlatOrder');
@@ -770,11 +781,11 @@ const Main = () => {
     };
 
     return visibleNavs.map((nav: { id: NAV_ID_Type }) => (
-      <View collapsable={false} key={nav.id} style={styles.pageStyle}>
+      <View collapsable={false} key={nav.id} style={[styles.pageStyle, responsivePageStyle]}>
         {pageComponents[nav.id] ?? null}
       </View>
     ));
-  }, [visibleNavs]);
+  }, [visibleNavs, responsivePageStyle]);
 
   return (
     <View style={styles.container}>

@@ -148,7 +148,7 @@ export default memo(() => {
       {/* 数据来源 */}
       <Text style={styles.sourceTip} color={theme['c-font-label']} size={11}>
         {report.source === 'kmusic'
-          ? `数据来源：KMusic 备份导入${report.mergedLocal ? ' + 本机新增记录' : ''}`
+          ? '数据来源：KMusic 备份导入 + 本机实时累加'
           : '数据来源：本机播放记录'}
       </Text>
 

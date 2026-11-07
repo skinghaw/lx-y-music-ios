@@ -7,9 +7,11 @@ import { Icon } from '@/components/common/Icon'
 import { SvgIcon } from '@/components/common/SvgIcon'
 import { useTheme } from '@/store/theme/hook'
 import { useNavActiveId } from '@/store/common/hook'
+import { useWyUid } from '@/store/user/hook'
 import { useI18n } from '@/lang'
 import { setNavActiveId } from '@/core/common'
 import { createStyle } from '@/utils/tools'
+import { useKeyboard } from '@/utils/hooks'
 import type { NAV_ID_Type } from '@/config/constant'
 
 /**
@@ -28,13 +30,15 @@ interface TabItem {
   /** i18n key（底栏用的是短文案，与抽屉里的完整名称不同） */
   labelKey: string
   icon: string
+  /** 打开「我的」聚合浮层，而不是切换 PagerView 页面 */
+  mine?: boolean
 }
 
 const TABS: TabItem[] = [
   { id: 'nav_daily_rec', labelKey: 'tab_recommend', icon: 'svg:calendar' },
   { id: 'nav_songlist', labelKey: 'tab_playlist', icon: 'album' },
   { id: 'nav_search', labelKey: 'tab_search', icon: 'search-2' },
-  { id: 'nav_love', labelKey: 'tab_mine', icon: 'love' },
+  { id: 'nav_love', labelKey: 'tab_mine', icon: 'love', mine: true },
   { id: 'nav_setting', labelKey: 'tab_setting', icon: 'setting' },
 ]
 
@@ -44,33 +48,50 @@ const TabIcon = ({ icon, size, color }: { icon: string, size: number, color: str
   return <Icon name={icon} size={size} color={color} />
 }
 
-export default memo(() => {
+export default memo(({
+  mineVisible = false,
+  onOpenMine,
+}: {
+  mineVisible?: boolean
+  onOpenMine?: () => void
+}) => {
   const theme = useTheme()
   const t = useI18n()
   const activeId = useNavActiveId()
+  const { keyboardShown } = useKeyboard()
 
-  const handlePress = useCallback((id: NAV_ID_Type) => {
-    setNavActiveId(id)
-  }, [])
-
-  // Home 背景是用户自定义壁纸，用半透明底透出一点更有整体感；
-  // 深色主题改用暗底，否则白色蒙层会明显发亮。
-  const barBg = useMemo(
-    () => (theme.isDark ? 'rgba(0, 0, 0, 0.45)' : 'rgba(255, 255, 255, 0.55)'),
-    [theme]
+  // 未登录网易云时「每日推荐」是空页，此时「推荐」tab 回退到排行榜，
+  // 避免用户进来第一屏就是空白。
+  const wyUid = useWyUid()
+  const recommendTarget = useMemo<NAV_ID_Type>(
+    () => (wyUid ? 'nav_daily_rec' : 'nav_top'),
+    [wyUid]
   )
 
+  const handlePress = useCallback((tab: TabItem) => {
+    if (tab.mine) {
+      onOpenMine?.()
+      return
+    }
+    setNavActiveId(tab.id === 'nav_daily_rec' ? recommendTarget : tab.id)
+  }, [onOpenMine, recommendTarget])
+
+  // 键盘弹起时隐藏（与 PlayerBar 的处理一致），避免占掉输入区高度
+  if (keyboardShown) return null
+
   return (
-    <View style={[styles.bar, { borderTopColor: theme['c-border-background'], backgroundColor: barBg }]}>
+    <View style={[styles.bar, { borderTopColor: theme['c-border-background'], backgroundColor: theme['c-content-background'] }]}>
       {TABS.map((tab) => {
-        const active = activeId === tab.id
+        const active = tab.mine
+          ? mineVisible
+          : (activeId === tab.id || (tab.id === 'nav_daily_rec' && activeId === recommendTarget))
         const color = active ? theme['c-primary'] : theme['c-font-label']
         return (
           <TouchableOpacity
             key={tab.id}
             style={styles.tab}
             activeOpacity={0.6}
-            onPress={() => handlePress(tab.id)}
+            onPress={() => handlePress(tab)}
           >
             <TabIcon icon={tab.icon} size={22} color={color} />
             <Text style={styles.label} size={10} color={color} numberOfLines={1}>

@@ -1,12 +1,14 @@
 // 听歌报告统计核心。
 //
-// 数据来源有两种：
+// 数据来源：
 //  1. KMusic 备份导入的统计快照（kmusic_play_stats_v1），字段：
 //     { totalListenSeconds, totalPlayStarts, dayStats: [{id:'YYYY-MM-DD', playStarts, listenedSeconds}],
 //       songStats: [{id, name, artist, playCount, listenedSeconds}] }
-//  2. 本地播放历史（playHistory），按 playedAt/playTime 聚合。
+//  2. 本机后续播放：由 recordPlayStats 实时累加进同一份快照（不再在读取时反查播放历史，
+//     避免「快照 + 增量」两套口径导致重复计算）。
+//  3. 没有快照时，首次用播放历史聚合成基线。
 //
-// 报告优先展示导入的 KMusic 统计（历史更长、含真实听歌时长），否则回退到本地聚合。
+// 这样报告始终等于「导入的历史 + 本机新听的」，且只需一次读盘。
 
 import { storageDataPrefix } from '@/config/constant'
 import { getData, removeData, saveData } from '@/plugins/storage'
@@ -38,7 +40,7 @@ export interface PlayStatsSnapshot {
   totalPlayStarts: number
   dayStats: DayStat[]
   songStats: SongStat[]
-  /** 导入时间戳 */
+  /** 导入时间戳（0 = 由本机播放历史聚合而来，非导入） */
   importedAt: number
   /** 数据来源标记 */
   source: 'kmusic'
@@ -64,8 +66,6 @@ export interface PlayStatsReport {
   topArtists: ArtistStat[]
   /** 近 30 天趋势（缺失日期补 0） */
   trend: Array<{ date: string; seconds: number }>
-  /** 是否已合并「导入之后」的本机播放记录 */
-  mergedLocal?: boolean
 }
 
 const toDayId = (date: Date): string => {
@@ -202,8 +202,8 @@ const buildReportFromSnapshot = (stats: PlayStatsSnapshot): PlayStatsReport => {
   }
 }
 
-// 本地播放历史聚合（无导入统计时使用）。
-const buildReportFromHistory = async (): Promise<PlayStatsReport | null> => {
+// 用本地播放历史构建快照（无导入统计时的基线）。
+const snapshotFromHistory = async (): Promise<PlayStatsSnapshot | null> => {
   const history = await getPlayHistory()
   if (!Array.isArray(history) || !history.length) return null
 
@@ -236,113 +236,103 @@ const buildReportFromHistory = async (): Promise<PlayStatsReport | null> => {
     songMap.set(key, song)
   }
 
-  const snapshot: PlayStatsSnapshot = {
+  if (!history.length) return null
+
+  return {
     totalListenSeconds: totalSeconds,
     totalPlayStarts: history.length,
     dayStats: [...dayMap.values()],
     songStats: [...songMap.values()],
-    importedAt: Date.now(),
+    // 0 表示「不是导入的」，报告页据此区分数据来源
+    importedAt: 0,
     source: 'kmusic',
   }
-  const report = buildReportFromSnapshot(snapshot)
-  return { ...report, source: 'local' }
 }
 
-interface PlayStatsIncrement {
-  totalSeconds: number
-  totalPlays: number
-  days: DayStat[]
-  songs: SongStat[]
-}
-
-// 从本地播放历史中筛出「since 之后」的新增记录（since = 快照导入时间）。
-// 只取增量能避免与随备份一起导入的最近播放重复计数。
-const buildIncrementFromHistory = async (since: number): Promise<PlayStatsIncrement | null> => {
-  const history = await getPlayHistory()
-  if (!Array.isArray(history) || !history.length) return null
-
-  const dayMap = new Map<string, DayStat>()
-  const songMap = new Map<string, SongStat>()
-  let totalSeconds = 0
-  let totalPlays = 0
-
-  for (const item of history) {
-    const playedAt = item.playedAt ?? 0
-    if (playedAt <= since) continue
-
-    const seconds = safeNumber(item.playTime)
-    const dayId = toDayId(new Date(playedAt))
-    const day = dayMap.get(dayId) ?? { id: dayId, playStarts: 0, listenedSeconds: 0 }
-    day.playStarts += 1
-    day.listenedSeconds += seconds
-    dayMap.set(dayId, day)
-
-    totalSeconds += seconds
-    totalPlays += 1
-
-    const name = item.musicInfo?.name ?? ''
-    const artist = item.musicInfo?.singer ?? ''
-    if (!name && !artist) continue
-    const key = `${name}|${artist}`
-    const song = songMap.get(key) ?? { id: key, name, artist, playCount: 0, listenedSeconds: 0 }
-    song.playCount += 1
-    song.listenedSeconds += seconds
-    songMap.set(key, song)
+// 取当前快照；没有就用播放历史建一份基线，保证后续累加不会丢旧记录。
+const getOrBootstrapSnapshot = async (): Promise<PlayStatsSnapshot> => {
+  const snapshot = await getPlayStats()
+  if (snapshot && (snapshot.dayStats.length || snapshot.songStats.length)) return snapshot
+  return (await snapshotFromHistory()) ?? {
+    totalListenSeconds: 0,
+    totalPlayStarts: 0,
+    dayStats: [],
+    songStats: [],
+    importedAt: 0,
+    source: 'kmusic',
   }
-
-  if (!totalPlays) return null
-  return { totalSeconds, totalPlays, days: [...dayMap.values()], songs: [...songMap.values()] }
 }
 
-// 把本地增量合并进导入快照：日期按 id 累加，歌曲按「歌名|歌手」累加。
-const mergeSnapshotWithIncrement = (
-  snapshot: PlayStatsSnapshot,
-  inc: PlayStatsIncrement
-): PlayStatsSnapshot => {
+/** songStats 上限：按听歌时长保留前 N 首，防止快照随使用无限膨胀 */
+const MAX_SONG_STATS = 800
+
+// 实时累加一次播放（在播放历史记录成功时调用）。
+// 串行化写盘，避免快速切歌时并发覆盖。
+let recordQueue = Promise.resolve()
+
+export const recordPlayStats = (params: {
+  name: string
+  artist: string
+  seconds: number
+}): Promise<void> => {
+  const task = recordQueue
+    .catch(() => {})
+    .then(() => recordPlayStatsInternal(params))
+  recordQueue = task.then(() => undefined, () => undefined)
+  return task
+}
+
+const recordPlayStatsInternal = async ({ name, artist, seconds }: {
+  name: string
+  artist: string
+  seconds: number
+}): Promise<void> => {
+  const secs = Math.max(0, Math.round(seconds))
+  // 少于 5 秒的「划过去」不计入，避免误点把统计刷乱
+  if (secs < 5) return
+
+  const snapshot = await getOrBootstrapSnapshot()
+  const dayId = toDayId(new Date())
+
   const dayMap = new Map<string, DayStat>(snapshot.dayStats.map((d) => [d.id, { ...d }]))
-  for (const d of inc.days) {
-    const existed = dayMap.get(d.id)
-    if (existed) {
-      existed.playStarts += d.playStarts
-      existed.listenedSeconds += d.listenedSeconds
-    } else dayMap.set(d.id, { ...d })
-  }
+  const day = dayMap.get(dayId) ?? { id: dayId, playStarts: 0, listenedSeconds: 0 }
+  day.playStarts += 1
+  day.listenedSeconds += secs
+  dayMap.set(dayId, day)
 
   const songKey = (s: SongStat) => `${s.name}|${s.artist}`
+  const key = `${name}|${artist}`
   const songMap = new Map<string, SongStat>(snapshot.songStats.map((s) => [songKey(s), { ...s }]))
-  for (const s of inc.songs) {
-    const existed = songMap.get(songKey(s))
-    if (existed) {
-      existed.playCount += s.playCount
-      existed.listenedSeconds += s.listenedSeconds
-    } else songMap.set(songKey(s), { ...s })
+  const song = songMap.get(key) ?? { id: key, name, artist, playCount: 0, listenedSeconds: 0 }
+  song.playCount += 1
+  song.listenedSeconds += secs
+  songMap.set(key, song)
+
+  let songStats = [...songMap.values()]
+  if (songStats.length > MAX_SONG_STATS) {
+    songStats = songStats
+      .sort((a, b) => b.listenedSeconds - a.listenedSeconds)
+      .slice(0, MAX_SONG_STATS)
   }
 
-  return {
+  await savePlayStats({
     ...snapshot,
-    totalListenSeconds: snapshot.totalListenSeconds + inc.totalSeconds,
-    totalPlayStarts: snapshot.totalPlayStarts + inc.totalPlays,
+    totalListenSeconds: snapshot.totalListenSeconds + secs,
+    totalPlayStarts: snapshot.totalPlayStarts + 1,
     dayStats: [...dayMap.values()],
-    songStats: [...songMap.values()],
-  }
+    songStats,
+  })
+  global.app_event.playHistoryUpdated()
 }
 
-/** 构建听歌报告：优先用导入的 KMusic 统计，并合并导入之后本机新增的播放记录。 */
+/** 构建听歌报告：快照已含本机实时累加的记录，直接生成视图即可。 */
 export const buildPlayStatsReport = async (): Promise<PlayStatsReport> => {
-  const snapshot = await getPlayStats()
-  if (snapshot && (snapshot.dayStats.length || snapshot.songStats.length)) {
-    // 只合并「导入时间之后」的本地记录，避免与随备份一起导入的最近播放重复计算。
-    const inc =
-      typeof snapshot.importedAt === 'number' && snapshot.importedAt > 0
-        ? await buildIncrementFromHistory(snapshot.importedAt)
-        : null
-    const report = buildReportFromSnapshot(
-      inc ? mergeSnapshotWithIncrement(snapshot, inc) : snapshot
-    )
-    return inc ? { ...report, mergedLocal: true } : report
+  const snapshot = await getOrBootstrapSnapshot()
+  if (snapshot.dayStats.length || snapshot.songStats.length) {
+    const report = buildReportFromSnapshot(snapshot)
+    // importedAt > 0 才是从 KMusic 备份导入的，否则是本机历史聚合
+    return snapshot.importedAt > 0 ? report : { ...report, source: 'local' }
   }
-  const local = await buildReportFromHistory()
-  if (local) return local
   return {
     source: 'none',
     totalListenSeconds: 0,
