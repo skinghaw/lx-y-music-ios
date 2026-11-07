@@ -115,11 +115,6 @@ const defaultSetting: LX.AppSetting = {
   'player.participatingApiSources': null,
 
   'playDetail.isCoverSpin': true,
-  // 播放界面外观（复刻 KMusic 主题设置）
-  'playDetail.coverShape': 'circle',
-  // 默认毛玻璃卡片（复刻 KMusic 播放页卡片观感）；可在「设置 → 主题 → 播放界面」切回简约/柔雾氛围
-  'playDetail.nowPlayingStyle': 'glass',
-  'playDetail.floatingPlayerShape': 'rounded',
   'playDetail.style.align': 'center',
   'playDetail.style.miniLyricAlign': 'center',
   'playDetail.style.coverSize': 100,

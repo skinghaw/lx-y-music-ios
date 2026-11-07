@@ -3,6 +3,7 @@ import { memo, useCallback, useMemo } from 'react'
 import { View, TouchableOpacity, StyleSheet } from 'react-native'
 
 import Text from '@/components/common/Text'
+import { Icon } from '@/components/common/Icon'
 import SubTitle from '../../components/SubTitle'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
@@ -107,26 +108,30 @@ const ParticipatingSources = memo(() => {
                 disabled={index === 0}
                 onPress={() => move(index, -1)}
               >
-                <Text color={index === 0 ? theme['c-400'] : theme['c-primary']} size={16}>
-                  ↑
-                </Text>
+                {/* chevron-left 旋转 90° 作上移箭头，与项目自带图标同一套字形 */}
+                <View style={{ transform: [{ rotate: '90deg' }] }}>
+                  <Icon
+                    name="chevron-left"
+                    size={17}
+                    color={index === 0 ? theme['c-400'] : theme['c-primary']}
+                  />
+                </View>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.iconBtn}
                 disabled={index === orderedList.length - 1}
                 onPress={() => move(index, 1)}
               >
-                <Text
-                  color={index === orderedList.length - 1 ? theme['c-400'] : theme['c-primary']}
-                  size={16}
-                >
-                  ↓
-                </Text>
+                <View style={{ transform: [{ rotate: '-90deg' }] }}>
+                  <Icon
+                    name="chevron-left"
+                    size={17}
+                    color={index === orderedList.length - 1 ? theme['c-400'] : theme['c-primary']}
+                  />
+                </View>
               </TouchableOpacity>
               <TouchableOpacity style={styles.iconBtn} onPress={() => removeSource(item.id)}>
-                <Text color={theme['c-500']} size={14}>
-                  ✕
-                </Text>
+                <Icon name="close" size={15} color={theme['c-500']} />
               </TouchableOpacity>
             </View>
           ))}
@@ -145,7 +150,7 @@ const ParticipatingSources = memo(() => {
                   {item.name}
                 </Text>
                 <TouchableOpacity style={styles.iconBtn} onPress={() => addSource(item.id)}>
-                  <Text color={theme['c-primary']} size={16}>
+                  <Text color={theme['c-primary']} size={15}>
                     ＋
                   </Text>
                 </TouchableOpacity>

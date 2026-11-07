@@ -3,6 +3,7 @@ import { memo, useCallback, useMemo } from 'react'
 import { View, TouchableOpacity, StyleSheet } from 'react-native'
 
 import Text from '@/components/common/Text'
+import { Icon } from '@/components/common/Icon'
 import CheckBoxItem from '../../components/CheckBoxItem'
 import SubTitle from '../../components/SubTitle'
 import { useTheme } from '@/store/theme/hook'
@@ -82,7 +83,7 @@ const AutoTogglePlatform = memo(() => {
         <View style={styles.list}>
           {platformIds.map((id, index) => (
             <View key={id} style={styles.row}>
-              <Text style={styles.rowLabel} color={theme['c-font']}>
+              <Text style={styles.rowLabel} color={theme['c-font']} numberOfLines={1}>
                 {sourceLabel(id)}
               </Text>
               <View style={styles.rowActions}>
@@ -91,33 +92,38 @@ const AutoTogglePlatform = memo(() => {
                   disabled={index === 0}
                   onPress={() => move(index, -1)}
                 >
-                  <Text color={index === 0 ? theme['c-400'] : theme['c-primary']} size={16}>
-                    ↑
-                  </Text>
+                  {/* chevron-left 旋转 90° 作上移箭头，与项目自带图标保持同一套字形 */}
+                  <View style={{ transform: [{ rotate: '90deg' }] }}>
+                    <Icon
+                      name="chevron-left"
+                      size={17}
+                      color={index === 0 ? theme['c-400'] : theme['c-primary']}
+                    />
+                  </View>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.iconBtn}
                   disabled={index === platformIds.length - 1}
                   onPress={() => move(index, 1)}
                 >
-                  <Text
-                    color={index === platformIds.length - 1 ? theme['c-400'] : theme['c-primary']}
-                    size={16}
-                  >
-                    ↓
-                  </Text>
+                  <View style={{ transform: [{ rotate: '-90deg' }] }}>
+                    <Icon
+                      name="chevron-left"
+                      size={17}
+                      color={index === platformIds.length - 1 ? theme['c-400'] : theme['c-primary']}
+                    />
+                  </View>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.iconBtn}
                   disabled={platformIds.length <= 1}
                   onPress={() => removePlatform(id)}
                 >
-                  <Text
+                  <Icon
+                    name="close"
+                    size={15}
                     color={platformIds.length <= 1 ? theme['c-400'] : theme['c-500']}
-                    size={14}
-                  >
-                    ✕
-                  </Text>
+                  />
                 </TouchableOpacity>
               </View>
             </View>
@@ -136,7 +142,7 @@ const AutoTogglePlatform = memo(() => {
                   {sourceLabel(id)}
                 </Text>
                 <TouchableOpacity style={styles.iconBtn} onPress={() => addPlatform(id)}>
-                  <Text color={theme['c-primary']} size={16}>
+                  <Text color={theme['c-primary']} size={15}>
                     ＋
                   </Text>
                 </TouchableOpacity>

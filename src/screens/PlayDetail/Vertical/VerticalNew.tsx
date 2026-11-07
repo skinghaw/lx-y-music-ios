@@ -2,8 +2,6 @@ import {memo, useState, useRef, useMemo, useEffect, useCallback} from 'react'
 import { View, AppState } from 'react-native'
 import PagerView, { type PagerViewOnPageSelectedEvent } from 'react-native-pager-view'
 import MiniLyric from '../components/MiniLyric'
-import MistBackground from '../components/MistBackground'
-import GlassCard from '../components/GlassCard'
 import Pic from './Pic'
 import Lyric from './Lyric'
 import SongInfo from './components/SongInfo'
@@ -138,10 +136,6 @@ const VerticalNew = memo(({ componentId }: { componentId: string }) => {
           }}
         >
           <View collapsable={false} style={styles.pageContainer}>
-            {/* 柔雾氛围背景（播放页样式设置，绝对定位在最底层） */}
-            <MistBackground />
-            {/* 毛玻璃卡片底板（仅「毛玻璃卡片」样式生效；纯背景层，不拦截手势） */}
-            <GlassCard />
             <View collapsable={false} style={[styles.picPageContainerNew, { paddingTop: containerPaddingH }]}>
               <View style={styles.picContainer}>
                 {/* 移植用户实测正常的 v20260826（e58d1ab1）VerticalOld 封面用法：

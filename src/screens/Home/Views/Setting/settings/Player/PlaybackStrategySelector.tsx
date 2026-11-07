@@ -1,12 +1,14 @@
 import { memo, useCallback, useMemo } from 'react'
 
-import { View, TouchableOpacity, StyleSheet } from 'react-native'
+import { View, TouchableOpacity } from 'react-native'
 
 import Text from '@/components/common/Text'
+import Checkbox from '@/components/common/CheckBox/Checkbox'
 import SubTitle from '../../components/SubTitle'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useI18n } from '@/lang'
+import { createStyle } from '@/utils/tools'
 import { updateSetting } from '@/core/common'
 import {
   PLAYBACK_STRATEGY_OPTIONS,
@@ -15,7 +17,10 @@ import {
 } from '@/config/autoSwitchStrategy'
 
 // 「播放策略」4 选 1（复刻 KMusic 截图 IMG_1679 的「播放策略」分组）。
-// 每个选项带标题 + 副标题说明，选中的打勾。
+//
+// 用 LX-Y 自带的 Checkbox 控件画勾选（而不是自己画 ✓ 字符），
+// 保证和设置里其它单选项（如「音质」选择）视觉完全一致。
+// 缩进由 SubTitle 提供（paddingLeft: 25），这里不再加左内边距，避免双重缩进。
 const PlaybackStrategySelector = memo(() => {
   const t = useI18n()
   const theme = useTheme()
@@ -46,27 +51,20 @@ const PlaybackStrategySelector = memo(() => {
           return (
             <TouchableOpacity
               key={option.id}
-              style={[
-                styles.item,
-                // 选中态用低透明度主色底（alpha 0.1），避免深底 + 同色文字看不清
-                active && { backgroundColor: theme['c-primary-light-100-alpha-900'] },
-              ]}
+              style={[styles.item, active && { backgroundColor: theme['c-primary-light-100-alpha-900'] }]}
               activeOpacity={0.6}
               onPress={() => handleSelect(option.id)}
             >
-              <View style={styles.itemLeft}>
-                <Text style={styles.itemTitle} color={active ? theme['c-primary'] : undefined}>
-                  {t(option.titleKey)}
-                </Text>
-                <Text style={styles.itemDesc} color={theme['c-600']} size={12}>
+              <Checkbox
+                status={active ? 'checked' : 'unchecked'}
+                tintColors={{ true: theme['c-primary'], false: theme['c-600'] }}
+              />
+              <View style={styles.texts}>
+                <Text size={15}>{t(option.titleKey)}</Text>
+                <Text style={styles.desc} size={12} color={theme['c-font-label']}>
                   {t(option.descKey)}
                 </Text>
               </View>
-              {active ? (
-                <Text style={styles.check} color={theme['c-primary']} size={18}>
-                  ✓
-                </Text>
-              ) : null}
             </TouchableOpacity>
           )
         })}
@@ -75,36 +73,29 @@ const PlaybackStrategySelector = memo(() => {
   )
 })
 
-const styles = StyleSheet.create({
+const styles = createStyle({
   hint: {
     marginBottom: 8,
     lineHeight: 17,
   },
   list: {
-    borderRadius: 8,
-    overflow: 'hidden',
+    flexDirection: 'column',
   },
   item: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(128, 128, 128, 0.2)',
+    paddingVertical: 10,
+    paddingRight: 12,
+    borderRadius: 8,
   },
-  itemLeft: {
-    flex: 1,
-    paddingRight: 10,
+  texts: {
+    flexGrow: 1,
+    flexShrink: 1,
+    marginLeft: 4,
   },
-  itemTitle: {
-    fontSize: 15,
-    marginBottom: 3,
-  },
-  itemDesc: {
-    lineHeight: 17,
-  },
-  check: {
-    fontWeight: 'bold',
+  desc: {
+    marginTop: 3,
+    lineHeight: 16,
   },
 })
 
