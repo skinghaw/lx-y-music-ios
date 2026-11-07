@@ -15,7 +15,7 @@ permissions:
 jobs:
   build-ios-ipa:
     name: iOS IPA
-    runs-on: macos-13
+    runs-on: macos-15
     env:
       NO_FLIPPER: 1
       IOS_SCHEME: LxMusicMobile
@@ -75,6 +75,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$DERIVED_DATA_PATH" \
             PRODUCT_BUNDLE_IDENTIFIER="$IOS_BUNDLE_IDENTIFIER" \
+            TARGETED_DEVICE_FAMILY="1,2" \
             MARKETING_VERSION="$PACKAGE_VERSION" \
             CURRENT_PROJECT_VERSION="$PACKAGE_VERSION_CODE" \
             CODE_SIGNING_ALLOWED=NO \

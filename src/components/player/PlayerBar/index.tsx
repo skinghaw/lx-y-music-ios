@@ -18,7 +18,7 @@ import MiniProgressBar from "@/components/player/PlayerBar/components/MiniProgre
 import playerState from '@/store/player/state'
 import { LIST_IDS } from '@/config/constant'
 
-export default memo(({ componentId, isHome = false }: { componentId?: string, isHome?: boolean }) => {
+export default memo(({ componentId, isHome = false, compact = false }: { componentId?: string, isHome?: boolean, compact?: boolean }) => {
   const { keyboardShown } = useKeyboard()
   const theme = useTheme()
   const musicInfo = usePlayerMusicInfo()
@@ -109,7 +109,7 @@ export default memo(({ componentId, isHome = false }: { componentId?: string, is
   const playerComponent = useMemo(
     () => {
       return (
-        <View style={styles.wrapper}>
+        <View style={compact ? styles.wrapperCompact : styles.wrapper}>
           <View style={styles.container} {...panResponder.panHandlers}>
             <MiniProgressBar />
 
@@ -130,7 +130,7 @@ export default memo(({ componentId, isHome = false }: { componentId?: string, is
         </View>
       )
     },
-    [theme, isHome, handleShowPlaylist, panResponder.panHandlers, drawerLayoutPosition],
+    [theme, isHome, compact, handleShowPlaylist, panResponder.panHandlers, drawerLayoutPosition],
   )
 
   return (
@@ -145,6 +145,12 @@ const styles = createStyle({
   wrapper: {
     paddingHorizontal: 16,
     paddingBottom: 18,
+    paddingTop: 4,
+  },
+  // 底部有 Tab 栏时用：减小下方留白，避免播放条与 Tab 栏之间出现大空隙
+  wrapperCompact: {
+    paddingHorizontal: 16,
+    paddingBottom: 6,
     paddingTop: 4,
   },
   container: {
