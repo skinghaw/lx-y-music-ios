@@ -20,6 +20,9 @@ const PAGE_OWNED_HEADER_IDS = new Set([
   'nav_my_playlist',
   'nav_tx_playlist',
   'nav_kg_playlist',
+  // 关注歌手 / 收藏专辑也接管页头（标题 + 返回）
+  'nav_followed_artists',
+  'nav_subscribed_albums',
 ])
 
 const Content = () => {

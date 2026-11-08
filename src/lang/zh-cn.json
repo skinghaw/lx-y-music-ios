@@ -338,6 +338,7 @@
   "setting_stats_range_month": "本月",
   "setting_stats_top_songs": "最常听的歌",
   "setting_stats_top_songs_note": "以下为全部时间累计，不受上方范围影响",
+  "setting_stats_top_artists": "最爱的音乐人",
   "setting_stats_export": "导出长图",
   "setting_stats_exporting": "正在生成图片...",
   "setting_stats_export_success": "已生成，请在分享面板里保存",

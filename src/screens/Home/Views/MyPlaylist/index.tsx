@@ -6,7 +6,7 @@ import wyDailyRecApi from '@/utils/musicSdk/wy/dailyRec'
 import wyMusicDetailApi from '@/utils/musicSdk/wy/musicDetail'
 import { playOnlineList } from '@/core/list'
 import { MUSIC_TOGGLE_MODE } from '@/config/constant'
-import { updateSetting } from '@/core/common'
+import { setNavActiveId, updateSetting } from '@/core/common'
 import { useWySubscribedPlaylists, useWyUid } from '@/store/user/hook.ts'
 import { useBottomOverlayInset } from '@/store/common/hook'
 import { useHorizontalMode } from '@/utils/hooks'
@@ -14,6 +14,7 @@ import { usePhantomScrollGuard } from '@/utils/hooks/usePhantomScrollGuard'
 import { useI18n } from '@/lang'
 import { designSpacing } from '@/theme/DesignTokens'
 import PageTopInset from '@/components/common/PageTopInset'
+import PageBackButton from '@/components/common/PageBackButton'
 import userState, { type SubscribedPlaylistInfo } from '@/store/user/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { toast, confirmDialog } from '@/utils/tools'
@@ -228,6 +229,11 @@ export default memo(() => {
     setScrollToMusicInfo(null)
   }, [])
 
+  // 平台页从「我的」里的入口进来，返回固定回「我的」。
+  const handleBackToMy = useCallback(() => {
+    setNavActiveId('nav_love')
+  }, [])
+
   // 稳定 renderItem：依赖项均为稳定引用或低频变化值。
   // 原写法在 JSX 里内联箭头，每次渲染都换新引用，列表无法跳过比对。
   const renderItem = useCallback(({ item }: { item: SubscribedPlaylistInfo }) => (
@@ -248,7 +254,8 @@ export default memo(() => {
             <>
               <PageTopInset />
               <View style={styles.titleRow}>
-                <Text style={styles.titleText} size={34} color={theme['c-font']}>
+                <PageBackButton onPress={handleBackToMy} />
+                <Text style={styles.titleText} size={30} color={theme['c-font']}>
                   {t('nav_my_playlist')}
                 </Text>
               </View>
@@ -297,7 +304,7 @@ export default memo(() => {
 const styles = StyleSheet.create({
   titleRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     // 与歌单卡片的 marginHorizontal(md=16) 对齐，标题与列表左右缩进一致
     paddingHorizontal: designSpacing.md,
     marginBottom: designSpacing.sm,
@@ -305,6 +312,7 @@ const styles = StyleSheet.create({
   titleText: {
     fontWeight: '800',
     lineHeight: 36,
+    marginLeft: designSpacing.sm,
   },
   emptyHint: {
     paddingTop: designSpacing.lg,

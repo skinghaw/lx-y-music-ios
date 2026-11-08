@@ -59,7 +59,7 @@ export default () => {
         header={
           <>
             <PageTopInset />
-            <HeaderBar ref={headerBarRef} />
+            <HeaderBar ref={headerBarRef} onBack={handleBackToDiscovery} />
           </>
         }
       />

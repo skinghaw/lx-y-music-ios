@@ -9,6 +9,9 @@ import { useSettingValue } from '@/store/setting/hook'
 import Text from '@/components/common/Text'
 import ListItem from './ListItem'
 import { useHorizontalMode } from '@/utils/hooks'
+import { useI18n } from '@/lang'
+import PageBackButton from '@/components/common/PageBackButton'
+import { setNavActiveId } from '@/core/common'
 import PageTopInset from '@/components/common/PageTopInset'
 import { useBottomOverlayInset } from '@/store/common/hook'
 
@@ -22,11 +25,13 @@ export default memo(() => {
   const subscribedAlbums = useWySubscribedAlbums()
   const [loading, setLoading] = useState(false)
   const theme = useTheme()
+  const t = useI18n()
   const cookie = useSettingValue('common.wy_cookie')
   const isHorizontal = useHorizontalMode()
   // 底部悬浮层（迷你播放器 + 底部 Tab + 安全区）统一避让高度
   const bottomInset = useBottomOverlayInset()
 
+  const handleBackToMy = useCallback(() => { setNavActiveId('nav_love') }, [])
   const onRefresh = useCallback(() => {
     if (!cookie) {
       setLoading(false)
@@ -74,7 +79,15 @@ export default memo(() => {
       <FlatList
         onScrollBeginDrag={Keyboard.dismiss}
         data={subscribedAlbums}
-        ListHeaderComponent={PageTopInset}
+        ListHeaderComponent={
+          <>
+            <PageTopInset />
+            <View style={styles.titleRow}>
+              <PageBackButton onPress={handleBackToMy} />
+              <Text style={styles.titleText} size={30} color={theme['c-font']}>{t('nav_subscribed_albums')}</Text>
+            </View>
+          </>
+        }
         contentContainerStyle={{ paddingBottom: bottomInset }}
         key={isHorizontal ? 'horizontal' : 'vertical'}
         numColumns={isHorizontal ? 2 : 1}
@@ -94,6 +107,17 @@ export default memo(() => {
 })
 
 const styles = createStyle({
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    marginBottom: 8,
+  },
+  titleText: {
+    fontWeight: '800',
+    lineHeight: 36,
+    marginLeft: 8,
+  },
   columnWrapper: {
     paddingHorizontal: 8,
   },

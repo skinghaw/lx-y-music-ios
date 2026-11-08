@@ -7,6 +7,7 @@ import { View, FlatList, RefreshControl, BackHandler, StyleSheet, Keyboard, Touc
 import ListItem from './ListItem'
 import { subscribePlaylist, unsubscribePlaylist } from '@/utils/musicSdk/kg/utils/api'
 import { getPlaylistIndex } from '@/core/playlistIndex'
+import { setNavActiveId } from '@/core/common'
 import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
@@ -20,6 +21,7 @@ import Input from '@/components/common/Input'
 import { useHorizontalMode } from '@/utils/hooks'
 import { designSpacing } from '@/theme/DesignTokens'
 import PageTopInset from '@/components/common/PageTopInset'
+import PageBackButton from '@/components/common/PageBackButton'
 import { useBottomOverlayInset } from '@/store/common/hook'
 
 interface PlaylistInfo {
@@ -144,6 +146,11 @@ export default memo(() => {
     setSelectedPlaylist(null)
   }, [])
 
+  // 平台页从「我的」里的入口进来，返回固定回「我的」；底部已没有原生导航栈。
+  const handleBackToMy = useCallback(() => {
+    setNavActiveId('nav_love')
+  }, [])
+
   const handleMenuPress = useCallback((item: PlaylistInfo, position: Position) => {
     selectedItemRef.current = item
     setMenuVisible(true)
@@ -265,13 +272,14 @@ export default memo(() => {
             <>
               <PageTopInset />
               <View style={styles.titleRow}>
-                <Text style={styles.titleText} size={34} color={theme['c-font']}>
+                <PageBackButton onPress={handleBackToMy} />
+                <Text style={styles.titleText} size={30} color={theme['c-font']}>
                   {t('nav_kg_playlist')}
                 </Text>
-                <View style={[styles.tabBar]}>
-                  {renderTab('created', `自建歌单 (${createdPlaylists.length})`)}
-                  {renderTab('collected', `收藏歌单 (${collectedPlaylists.length})`)}
-                </View>
+              </View>
+              <View style={styles.tabBarRow}>
+                {renderTab('created', `自建歌单 (${createdPlaylists.length})`)}
+                {renderTab('collected', `收藏歌单 (${collectedPlaylists.length})`)}
               </View>
             </>
           }
@@ -338,23 +346,24 @@ const styles = StyleSheet.create({
   },
   titleRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     // 与歌单卡片的 marginHorizontal(md=16) 对齐，标题与列表左右缩进一致
     paddingHorizontal: designSpacing.md,
-    marginBottom: designSpacing.sm,
+    marginBottom: designSpacing.xs,
   },
   titleText: {
     fontWeight: '800',
     lineHeight: 36,
+    marginLeft: designSpacing.sm,
   },
-  tabBar: {
+  tabBarRow: {
     flexDirection: 'row',
-    flex: 1,
-    alignItems: 'flex-end',
+    paddingHorizontal: designSpacing.md,
+    marginBottom: designSpacing.sm,
   },
   tabItem: {
     flex: 1,
-    paddingVertical: 3,
+    paddingVertical: 8,
     alignItems: 'center',
   },
   tabText: {

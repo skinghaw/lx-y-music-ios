@@ -52,6 +52,8 @@ export interface PlayStatsSummary {
   months: Array<{ id: string, playStarts: number, listenedSeconds: number }>
   /** 按歌曲汇总（跨设备求和），按收听时长倒序 */
   songs: Array<{ id: string, name: string, artist: string, playCount: number, listenedSeconds: number }>
+  /** 按音乐人汇总（从歌曲的 artist 字段拆分、跨设备求和），按收听时长倒序 */
+  artists: Array<{ name: string, playCount: number, listenedSeconds: number }>
   today: { playStarts: number, listenedSeconds: number }
 }
 
@@ -197,11 +199,12 @@ export const recordPlayStart = () => {
  * 用「位置增量」和「真实经过时间」两个量交叉校验：
  *   - 位置没前进（暂停 / 拖回去）→ 不计；
  *   - 位置跳得比真实时间还快（拖进度条、seek）→ 不计；
- *   - 单次最多计 3 秒，防止 App 被系统挂起很久后一次补进一大段。
+ *   - 单次最多计 `maxStepSeconds`（默认 3 秒），防止 App 被系统挂起很久后
+ *     一次补进一大段；回前台补计时显式传大值，但仍受真实经过时间约束。
  * 这样前台、后台、锁屏（回调间隔可能是 1s 也可能 3~5s）都能算准，
  * 而拖动进度条仍然是 0 时长。
  */
-export const recordPlayTime = (position: number) => {
+export const recordPlayTime = (position: number, maxStepSeconds = 3) => {
   if (!initialized) return
   const now = Date.now()
   if (!playerState.isPlay) {
@@ -228,7 +231,7 @@ export const recordPlayTime = (position: number) => {
   if (delta <= 0) return
   // 位置前进得比真实经过时间还多 → 这是 seek，不是播放
   if (delta > elapsed + 1) return
-  const counted = Math.min(delta, elapsed > 0 ? elapsed : delta, 3)
+  const counted = Math.min(delta, elapsed > 0 ? elapsed : delta, maxStepSeconds)
   if (counted <= 0) return
 
   const day = getDayEntry(todayId())
@@ -279,6 +282,25 @@ export const getPlayStatsSummary = (rangePrefix?: string | null): PlayStatsSumma
   }
   const months = [...monthMap.values()].sort((a, b) => (a.id < b.id ? 1 : -1))
   const songs = [...songMap.values()].sort((a, b) => b.listenedSeconds - a.listenedSeconds)
+  // 音乐人榜：从歌曲的 artist 字段聚合。一首歌有多个歌手时按分隔符拆开，
+  // 同一首歌里重复出现的名字只计一次，避免「周杰伦 / 周杰伦」双计。
+  const artistMap = new Map<string, { name: string, playCount: number, listenedSeconds: number }>()
+  for (const song of songs) {
+    const names = [...new Set(
+      String(song.artist || '')
+        .split(/\s*[/、,，&]\s*/)
+        .map(name => name.trim())
+        .filter(Boolean),
+    )]
+    if (!names.length) continue
+    for (const name of names) {
+      const target = artistMap.get(name) ?? { name, playCount: 0, listenedSeconds: 0 }
+      target.playCount += song.playCount
+      target.listenedSeconds += song.listenedSeconds
+      artistMap.set(name, target)
+    }
+  }
+  const artists = [...artistMap.values()].sort((a, b) => b.listenedSeconds - a.listenedSeconds)
   const totalListenSeconds = days.reduce((sum, d) => sum + d.listenedSeconds, 0)
   const totalPlayStarts = days.reduce((sum, d) => sum + d.playStarts, 0)
   const today = dayMap.get(todayId()) ?? { id: todayId(), playStarts: 0, listenedSeconds: 0 }
@@ -289,6 +311,7 @@ export const getPlayStatsSummary = (rangePrefix?: string | null): PlayStatsSumma
     days,
     months,
     songs,
+    artists,
     today: { playStarts: today.playStarts, listenedSeconds: today.listenedSeconds },
   }
 }

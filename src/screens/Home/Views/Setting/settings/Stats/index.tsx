@@ -71,6 +71,7 @@ export default memo(() => {
   }, [range, dayRows, monthRows])
 
   const topSongs = useMemo(() => summary.songs.slice(0, 10), [summary.songs])
+  const topArtists = useMemo(() => summary.artists.slice(0, 10), [summary.artists])
 
   const handleExport = useCallback(() => {
     if (exporting) return
@@ -184,6 +185,28 @@ export default memo(() => {
                 <Text size={14} numberOfLines={1}>{item.name || item.id}</Text>
                 <Text size={11} color={theme['c-font-label']} numberOfLines={1}>
                   {item.artist || ''} · {t('setting_stats_song_meta', {
+                    count: item.playCount,
+                    duration: formatDuration(item.listenedSeconds),
+                  })}
+                </Text>
+              </View>
+            </View>
+          ))
+          : <Text size={12} color={theme['c-font-label']}>{t('setting_stats_empty')}</Text>}
+      </SubTitle>
+
+      <SubTitle title={t('setting_stats_top_artists')}>
+        <Text size={11} color={theme['c-font-label']} style={styles.note}>
+          {t('setting_stats_top_songs_note')}
+        </Text>
+        {topArtists.length
+          ? topArtists.map((item, index) => (
+            <View key={item.name} style={styles.songRow}>
+              <Text size={13} color={theme['c-font-label']} style={styles.rank}>{index + 1}</Text>
+              <View style={styles.songInfo}>
+                <Text size={14} numberOfLines={1}>{item.name}</Text>
+                <Text size={11} color={theme['c-font-label']} numberOfLines={1}>
+                  {t('setting_stats_song_meta', {
                     count: item.playCount,
                     duration: formatDuration(item.listenedSeconds),
                   })}

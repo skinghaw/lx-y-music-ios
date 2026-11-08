@@ -47,6 +47,41 @@ export default () => {
 
   // 普通 JS 定时器句柄（ReturnType 兼顾 RN/Node 的 number 与 Timeout 两种类型）
   let updateTimeout: ReturnType<typeof setInterval> | null = null
+  // 后台/锁屏统计定时器：普通 setInterval 在后台会被系统冻结，而听歌时长必须在
+  // 锁屏后继续累计。用 BackgroundTimer 每 3s 只做「取位置 + recordPlayTime」，
+  // 不做 UI / 歌词 / 进度落盘，开销远小于前台 1s 慢校准。
+  let backgroundStatsTimer: ReturnType<typeof BackgroundTimer.setInterval> | null = null
+  let backgroundStatsBusy = false
+  // 后台统计已经计过播放次数的歌曲 id：只在后台切歌时补一次 recordPlayStart，
+  // 不能每个 tick 都调（同曲超过 60s 会被 recordPlayStart 当成单曲循环再计一次）。
+  let backgroundStatsMusicId: string | null = null
+  const stopBackgroundStats = () => {
+    if (backgroundStatsTimer == null) return
+    BackgroundTimer.clearInterval(backgroundStatsTimer)
+    backgroundStatsTimer = null
+  }
+  const startBackgroundStats = () => {
+    if (backgroundStatsTimer != null) return
+    backgroundStatsMusicId = playerState.musicInfo.id
+    backgroundStatsTimer = BackgroundTimer.setInterval(() => {
+      if (backgroundStatsBusy || AppState.currentState === 'active') return
+      if (!playerState.isPlay || !playerState.musicInfo.id) return
+      backgroundStatsBusy = true
+      void getPosition()
+        .then((position) => {
+          if (AppState.currentState === 'active') return
+          // 只在后台切歌时补计一次播放；同一首歌不在每个 tick 重复调 recordPlayStart。
+          const musicId = playerState.musicInfo.id
+          if (musicId && musicId !== backgroundStatsMusicId) {
+            backgroundStatsMusicId = musicId
+            recordPlayStart()
+          }
+          recordPlayTime(position)
+        })
+        .catch(() => {})
+        .finally(() => { backgroundStatsBusy = false })
+    }, 3000)
+  }
 
   // App 前台（可见）状态：退后台=不可见，用于停掉只在有 UI 时才需要的轮询
   let isAppForeground = true
@@ -742,7 +777,14 @@ export default () => {
   const handleAppForegroundChanged = (isForeground: boolean) => {
     isAppForeground = isForeground
     if (isForeground) {
+      stopBackgroundStats()
       if (playerState.isPlay && playerState.musicInfo.id) {
+        // 后台统计定时器若被系统节流/挂起，回前台时用真实位置补一次大跨度累计；
+        // recordPlayTime 内部仍会用「真实经过时间」和「位置增量」交叉校验，
+        // 暂停 / seek 不会被误计。
+        void getPosition()
+          .then((position) => { recordPlayTime(position, 3600) })
+          .catch(() => {})
         startUpdateTimeout()
         // 退后台期间系统节流定时器：歌词引擎内部 ticker 的锚点已过期，行级高亮与
         // 逐字插值都需要以引擎绝对位置重新出发（≈上游 onVisibilityChange 恢复处理）。
@@ -764,6 +806,8 @@ export default () => {
         index: playerState.playInfo.playIndex,
       })
     }
+    // 锁屏 / 后台继续统计听歌时长（前台 1s 慢校准已被 clearUpdateTimeout 停掉）
+    startBackgroundStats()
   }
 
   // 前台门（2026-10-03 耗电盘点）：退后台（含锁屏）→ 停掉 1s 慢校准表 + 进度落盘一次；
