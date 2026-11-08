@@ -61,8 +61,9 @@ static const NSInteger kMaxSectionItems = 80;
     if (musicId.length > 0) {
       __weak typeof(self) weakSelf = self;
       item.handler = ^(id<CPSelectableListItem> selectableItem, dispatch_block_t completionBlock) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (self == nil) {
+        // 注意：ObjC 里不能给 self 赋值，这里必须用 strongSelf（曾写成 self 会直接编译失败）
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf == nil) {
           if (completionBlock) completionBlock();
           return;
         }

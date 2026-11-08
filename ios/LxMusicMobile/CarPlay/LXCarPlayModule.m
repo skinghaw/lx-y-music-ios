@@ -24,9 +24,9 @@ RCT_EXPORT_MODULE(LXCarPlay)
                 object:nil
                  queue:[NSOperationQueue mainQueue]
             usingBlock:^(NSNotification *note) {
-    __strong typeof(weakSelf) self = weakSelf;
-    if (self == nil || !self->_hasListeners) return;
-    [self sendEventWithName:@"LXCarPlaySelect" body:note.userInfo ?: @{}];
+    __strong typeof(weakSelf) strongSelf = weakSelf;
+    if (strongSelf == nil || !strongSelf->_hasListeners) return;
+    [strongSelf sendEventWithName:@"LXCarPlaySelect" body:note.userInfo ?: @{}];
   }];
 }
 
