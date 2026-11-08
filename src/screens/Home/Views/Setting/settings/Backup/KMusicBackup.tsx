@@ -48,7 +48,11 @@ export default memo(() => {
         toast(t('setting_backup_kmusic_import_success', {
           playlistCount: result.playlistCount,
           songCount: result.songCount,
+          historyCount: result.historyCount,
         }), 'long')
+        if (result.statsImported) {
+          setTimeout(() => { toast(t('setting_backup_kmusic_import_stats')) }, 800)
+        }
       })
       .catch((err: any) => {
         if (err?.code === 'picker_cancelled') return

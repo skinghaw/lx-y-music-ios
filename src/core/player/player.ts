@@ -27,6 +27,7 @@ import { getRandom } from '@/utils/common'
 import { checkIgnoringBatteryOptimization, checkNotificationPermission, debounceBackgroundTimer } from '@/utils/tools'
 import { LIST_IDS } from '@/config/constant'
 import { isToggleStrategy } from '@/config/playStrategy'
+import { writeBackToggleSource } from '@/core/music/toggleWriteBack'
 import { addListMusics, removeListMusics } from '@/core/list'
 import { addDislikeInfo } from '@/core/dislikeList'
 import { getUnifiedPlaybackState } from '@/plugins/player/engine'
@@ -151,6 +152,9 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   // （上游把这个参数写死为 true，等于强制换源）。
   const allowToggleSource = isToggleStrategy(settingState.setting['player.playStrategy'])
   let toggleMusicInfo = ('progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo).meta.toggleMusicInfo
+  // 本次取链实际换到的源（由 onToggleSource 回调给出）。取链成功后会写回歌单，
+  // 下次播放就不必再从失败的平台重来一遍。
+  let toggledTarget: LX.Music.MusicInfoOnline | null = null
 
   return (toggleMusicInfo ? getMusicUrlInfo({
     musicInfo: toggleMusicInfo,
@@ -165,12 +169,17 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
       allowToggleSource,
       onToggleSource(_mInfo) {
         if (diffCurrentMusicInfo(musicInfo)) return
+        if (_mInfo) toggledTarget = _mInfo
         setStatusText(global.i18n.t('toggle_source_try'))
       },
     })
   }).then(url => {
     if (global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) return null
 
+    if (toggledTarget) {
+      const origin = 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
+      void writeBackToggleSource(origin as LX.Music.MusicInfo, toggledTarget)
+    }
     return url
   }).catch(async err => {
     // console.log('err', err.message)

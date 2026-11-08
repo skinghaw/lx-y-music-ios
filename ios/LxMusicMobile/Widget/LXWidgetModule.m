@@ -8,6 +8,50 @@ static NSString *const kLXWidgetKeyTitle = @"lx_now_title";
 static NSString *const kLXWidgetKeyArtist = @"lx_now_artist";
 static NSString *const kLXWidgetKeyPlaying = @"lx_now_is_playing";
 static NSString *const kLXWidgetKeyUpdatedAt = @"lx_now_updated_at";
+static NSString *const kLXWidgetKeyPosition = @"lx_now_position";
+static NSString *const kLXWidgetKeyDuration = @"lx_now_duration";
+static NSString *const kLXWidgetKeyCover = @"lx_now_cover";
+static NSString *const kLXWidgetKeyCoverUrl = @"lx_now_cover_url";
+
+/// 封面缓存在 App Group 容器的 Documents/LXCovers/ 下
+static NSString *const kLXCoverDirName = @"LXCovers";
+
+/// 用歌曲 id 生成稳定的文件名（避免 URL / 歌名里的非法字符）
+static NSString *LXCoverFileName(NSString *seed) {
+  NSUInteger hash = [seed hash];
+  return [NSString stringWithFormat:@"cover_%lx.jpg", (unsigned long)hash];
+}
+
+static NSURL *LXCoverDirectory(void) {
+  NSURL *container = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:kLXWidgetAppGroupId];
+  if (!container) return nil;
+  NSURL *dir = [container URLByAppendingPathComponent:@"Documents" isDirectory:YES];
+  dir = [dir URLByAppendingPathComponent:kLXCoverDirName isDirectory:YES];
+  [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+  return dir;
+}
+
+/// 封面下载：放到后台队列，成功后写文件 + 通知小组件刷新。
+/// 失败就保留上一张，不影响文字信息。
+static void LXDownloadCover(NSString *urlString, NSString *seed) {
+  NSURL *url = [NSURL URLWithString:urlString];
+  if (!url) return;
+  NSURL *dir = LXCoverDirectory();
+  if (!dir) return;
+  NSString *fileName = LXCoverFileName(seed.length ? seed : urlString);
+  NSURL *fileUrl = [dir URLByAppendingPathComponent:fileName];
+
+  [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+    if (error || data.length < 100) return;
+    if (![data writeToURL:fileUrl atomically:YES]) return;
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kLXWidgetAppGroupId];
+    [defaults setObject:fileName forKey:kLXWidgetKeyCover];
+    [defaults synchronize];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [LXWidgetCenterBridge reloadAllTimelines];
+    });
+  }] resume];
+}
 
 @implementation LXWidgetModule
 
@@ -18,7 +62,7 @@ RCT_EXPORT_MODULE(LXWidget)
 }
 
 /// 更新小组件显示的「正在播放」
-/// info: { title: string, artist: string, isPlaying: boolean }
+/// info: { title, artist, isPlaying, songId, coverUrl, position, duration }
 RCT_EXPORT_METHOD(updateNowPlaying:(NSDictionary *)info) {
   NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kLXWidgetAppGroupId];
   if (defaults == nil) {
@@ -28,12 +72,30 @@ RCT_EXPORT_METHOD(updateNowPlaying:(NSDictionary *)info) {
 
   NSString *title = [info[@"title"] isKindOfClass:[NSString class]] ? info[@"title"] : @"";
   NSString *artist = [info[@"artist"] isKindOfClass:[NSString class]] ? info[@"artist"] : @"";
+  NSString *songId = [info[@"songId"] isKindOfClass:[NSString class]] ? info[@"songId"] : @"";
+  NSString *coverUrl = [info[@"coverUrl"] isKindOfClass:[NSString class]] ? info[@"coverUrl"] : @"";
   BOOL isPlaying = [info[@"isPlaying"] boolValue];
+  double position = [info[@"position"] doubleValue];
+  double duration = [info[@"duration"] doubleValue];
 
   [defaults setObject:title forKey:kLXWidgetKeyTitle];
   [defaults setObject:artist forKey:kLXWidgetKeyArtist];
   [defaults setBool:isPlaying forKey:kLXWidgetKeyPlaying];
+  [defaults setDouble:position forKey:kLXWidgetKeyPosition];
+  [defaults setDouble:duration forKey:kLXWidgetKeyDuration];
   [defaults setDouble:[[NSDate date] timeIntervalSince1970] forKey:kLXWidgetKeyUpdatedAt];
+
+  // 换歌才重新下载封面（同一首歌的进度更新不该重复请求网络）
+  NSString *cachedCoverUrl = [defaults stringForKey:kLXWidgetKeyCoverUrl];
+  if (coverUrl.length) {
+    if (![coverUrl isEqualToString:cachedCoverUrl ?: @""]) {
+      [defaults setObject:coverUrl forKey:kLXWidgetKeyCoverUrl];
+      LXDownloadCover(coverUrl, songId.length ? songId : title);
+    }
+  } else {
+    [defaults removeObjectForKey:kLXWidgetKeyCoverUrl];
+    [defaults removeObjectForKey:kLXWidgetKeyCover];
+  }
   [defaults synchronize];
 
   // 通知 WidgetKit 立即刷新（等效于 Swift 的 WidgetCenter.shared.reloadAllTimelines()）

@@ -74,6 +74,11 @@ export default async() => {
 
   registerPlaybackService()
   bootLog('Playback Service Registered.')
+  // 听歌统计必须早于播放器初始化：initPlayer 会恢复上次播放并立刻开始上报进度，
+  // 而 recordPlayStart / recordPlayTime 在 initialized 之前会直接丢弃，
+  // 之前放在 initPlayer 之后（而且没 await）= 每次启动后第一首歌都不计数。
+  await withTimeout(initPlayStats(), 'Play Stats', undefined)
+  bootLog('Play stats inited.')
   await withTimeout(initPlayer(setting), 'Player', undefined)
   bootLog('Player inited.')
   void dataInit(setting)
@@ -87,10 +92,6 @@ export default async() => {
 
   void initSync(setting)
   bootLog('Sync inited.')
-
-  // 听歌统计：只读本地缓存，失败不影响启动
-  void initPlayStats().catch((err: any) => { bootLog(`Play stats init failed: ${err?.message ?? err}`) })
-  bootLog('Play stats inited.')
 
   // CarPlay：原生模块不存在时内部直接 no-op（Android / 未编译进工程）
   try {

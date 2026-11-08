@@ -48,6 +48,8 @@ export interface PlayStatsSummary {
   totalPlayStarts: number
   /** 按日期汇总（跨设备求和），按日期倒序 */
   days: Array<{ id: string, playStarts: number, listenedSeconds: number }>
+  /** 按月份汇总（YYYY-MM），按月份倒序 */
+  months: Array<{ id: string, playStarts: number, listenedSeconds: number }>
   /** 按歌曲汇总（跨设备求和），按收听时长倒序 */
   songs: Array<{ id: string, name: string, artist: string, playCount: number, listenedSeconds: number }>
   today: { playStarts: number, listenedSeconds: number }
@@ -67,9 +69,13 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 
 /** 当前歌曲的进度锚点：用于把「引擎位置」换算成播放时长增量 */
 let lastPosition = 0
+/** 上一次进度回调的真实时间（ms）：与位置增量交叉校验，过滤 seek */
+let lastTickAt = 0
 let lastMusicId: string | null = null
 /** 已计过「播放次数」的歌曲：同一首歌重复进入播放信息只算一次 */
 let lastStartMusicId: string | null = null
+/** 上一次计次的时间：允许「单曲循环」在间隔足够久后再次计数 */
+let lastStartAt = 0
 
 const todayId = () => {
   const d = new Date()
@@ -168,8 +174,12 @@ export const recordPlayStart = () => {
   if (!initialized) return
   const musicInfo = getCurrentMusicInfo()
   if (!musicInfo) return
-  if (lastStartMusicId === musicInfo.id) return
+  // 同一首歌：60 秒内的重复「进入播放信息」不算新的一次（切源 / 重载 URL 会重复触发）；
+  // 超过 60 秒仍然停在同一首（单曲循环）则照常计次。
+  const now = Date.now()
+  if (lastStartMusicId === musicInfo.id && now - lastStartAt < 60_000) return
   lastStartMusicId = musicInfo.id
+  lastStartAt = now
   if (lastMusicId !== musicInfo.id) {
     lastMusicId = musicInfo.id
     lastPosition = 0
@@ -183,40 +193,60 @@ export const recordPlayStart = () => {
 
 /**
  * 播放进度每前进一点就累计时长。
- * 只在「位置正常前进且增量合理」时累计：seek/切歌产生的跳跃（增量 ≥ 2s 或为负）
- * 不计入，避免用户拖进度条刷出几十小时。
+ *
+ * 用「位置增量」和「真实经过时间」两个量交叉校验：
+ *   - 位置没前进（暂停 / 拖回去）→ 不计；
+ *   - 位置跳得比真实时间还快（拖进度条、seek）→ 不计；
+ *   - 单次最多计 3 秒，防止 App 被系统挂起很久后一次补进一大段。
+ * 这样前台、后台、锁屏（回调间隔可能是 1s 也可能 3~5s）都能算准，
+ * 而拖动进度条仍然是 0 时长。
  */
 export const recordPlayTime = (position: number) => {
   if (!initialized) return
+  const now = Date.now()
   if (!playerState.isPlay) {
     lastPosition = position
+    lastTickAt = now
     return
   }
   const musicInfo = getCurrentMusicInfo()
   if (!musicInfo) {
     lastPosition = position
+    lastTickAt = now
     return
   }
   if (lastMusicId !== musicInfo.id) {
     lastMusicId = musicInfo.id
     lastPosition = position
+    lastTickAt = now
     return
   }
   const delta = position - lastPosition
+  const elapsed = (now - lastTickAt) / 1000
   lastPosition = position
-  if (delta <= 0 || delta >= 2) return
+  lastTickAt = now
+  if (delta <= 0) return
+  // 位置前进得比真实经过时间还多 → 这是 seek，不是播放
+  if (delta > elapsed + 1) return
+  const counted = Math.min(delta, elapsed > 0 ? elapsed : delta, 3)
+  if (counted <= 0) return
 
   const day = getDayEntry(todayId())
-  day.listenedSeconds += delta
+  day.listenedSeconds += counted
   const song = getSongEntry(musicInfo.id, musicInfo.name, musicInfo.singer ?? '')
-  song.listenedSeconds += delta
+  song.listenedSeconds += counted
   scheduleSave()
 }
 
 /** 跨设备汇总后的报告数据 */
-export const getPlayStatsSummary = (): PlayStatsSummary => {
+export const getPlayStatsSummary = (rangePrefix?: string | null): PlayStatsSummary => {
+  // 月度 / 年度视图按日期前缀过滤（'2026-11' 或 '2026'）。
+  // 歌曲榜没有日期维度（累计值），始终是全部时间，UI 上会注明。
+  const daySource = rangePrefix
+    ? data.dayStats.filter(item => item.id.startsWith(rangePrefix))
+    : data.dayStats
   const dayMap = new Map<string, { id: string, playStarts: number, listenedSeconds: number }>()
-  for (const item of data.dayStats) {
+  for (const item of daySource) {
     const target = dayMap.get(item.id) ?? { id: item.id, playStarts: 0, listenedSeconds: 0 }
     target.playStarts += item.playStarts
     target.listenedSeconds += item.listenedSeconds
@@ -239,6 +269,15 @@ export const getPlayStatsSummary = (): PlayStatsSummary => {
   }
 
   const days = [...dayMap.values()].sort((a, b) => (a.id < b.id ? 1 : -1))
+  const monthMap = new Map<string, { id: string, playStarts: number, listenedSeconds: number }>()
+  for (const item of days) {
+    const monthId = item.id.slice(0, 7)
+    const target = monthMap.get(monthId) ?? { id: monthId, playStarts: 0, listenedSeconds: 0 }
+    target.playStarts += item.playStarts
+    target.listenedSeconds += item.listenedSeconds
+    monthMap.set(monthId, target)
+  }
+  const months = [...monthMap.values()].sort((a, b) => (a.id < b.id ? 1 : -1))
   const songs = [...songMap.values()].sort((a, b) => b.listenedSeconds - a.listenedSeconds)
   const totalListenSeconds = days.reduce((sum, d) => sum + d.listenedSeconds, 0)
   const totalPlayStarts = days.reduce((sum, d) => sum + d.playStarts, 0)
@@ -248,6 +287,7 @@ export const getPlayStatsSummary = (): PlayStatsSummary => {
     totalListenSeconds,
     totalPlayStarts,
     days,
+    months,
     songs,
     today: { playStarts: today.playStarts, listenedSeconds: today.listenedSeconds },
   }

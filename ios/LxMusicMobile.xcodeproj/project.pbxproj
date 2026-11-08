@@ -26,6 +26,7 @@
 		C0FFEE0000000000000B0013 /* LxMusicWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000B0005 /* LxMusicWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C0FFEE0000000000000B0014 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000B0009 /* WidgetKit.framework */; };
 		C0FFEE0000000000000B0015 /* LXWidgetCenterBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000B000A /* LXWidgetCenterBridge.swift */; };
+		C0FFEE0000000000000C0011 /* LXSnapshotModule.m in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000C0002 /* LXSnapshotModule.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -94,6 +95,8 @@
 		C0FFEE0000000000000B0007 /* LXWidgetModule.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = LXWidgetModule.m; path = LxMusicMobile/Widget/LXWidgetModule.m; sourceTree = "<group>"; };
 		C0FFEE0000000000000B0009 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		C0FFEE0000000000000B000A /* LXWidgetCenterBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LXWidgetCenterBridge.swift; path = LxMusicMobile/Widget/LXWidgetCenterBridge.swift; sourceTree = "<group>"; };
+		C0FFEE0000000000000C0001 /* LXSnapshotModule.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = LXSnapshotModule.h; path = LxMusicMobile/Snapshot/LXSnapshotModule.h; sourceTree = "<group>"; };
+		C0FFEE0000000000000C0002 /* LXSnapshotModule.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = LXSnapshotModule.m; path = LxMusicMobile/Snapshot/LXSnapshotModule.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -155,6 +158,7 @@
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB71A68108700A75B9A /* main.m */,
 				C0FFEE0000000000000A0007 /* CarPlay */,
+				C0FFEE0000000000000C0003 /* Snapshot */,
 				C0FFEE0000000000000B0008 /* Widget */,
 			);
 			name = LxMusicMobile;
@@ -247,6 +251,15 @@
 				C0FFEE0000000000000B000A /* LXWidgetCenterBridge.swift */,
 			);
 			name = Widget;
+			sourceTree = "<group>";
+		};
+		C0FFEE0000000000000C0003 /* Snapshot */ = {
+			isa = PBXGroup;
+			children = (
+				C0FFEE0000000000000C0001 /* LXSnapshotModule.h */,
+				C0FFEE0000000000000C0002 /* LXSnapshotModule.m */,
+			);
+			name = Snapshot;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -528,6 +541,7 @@
 				C0FFEE0000000000000A0013 /* LXCarPlayModule.m in Sources */,
 				C0FFEE0000000000000B0012 /* LXWidgetModule.m in Sources */,
 				C0FFEE0000000000000B0015 /* LXWidgetCenterBridge.swift in Sources */,
+				C0FFEE0000000000000C0011 /* LXSnapshotModule.m in Sources */,
 				13B07FC11A68108700A75B9A /* main.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

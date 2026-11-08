@@ -12,6 +12,7 @@ import About from './settings/About'
 import ThemeScreen from './settings/ThemeScreen'
 import PlatformScreen from './settings/PlatformScreen'
 import Stats from './settings/Stats'
+import Device from './settings/Device'
 
 export const SETTING_SCREENS = [
   'basic',
@@ -24,6 +25,7 @@ export const SETTING_SCREENS = [
   'sync',
   'backup',
   'stats',
+  'device',
   'other',
   'about',
 ] as const
@@ -40,6 +42,7 @@ export const SETTING_COMPONENTS: Record<SettingScreenIds, ComponentType> = {
   sync: Sync,
   backup: Backup,
   stats: Stats,
+  device: Device,
   other: Other,
   about: About,
   basic: Basic,
@@ -80,6 +83,12 @@ const Main = forwardRef<MainType, {}>((props, ref) => {
         return <Sync />
       case 'backup':
         return <Backup />
+      case 'stats':
+        // 之前漏了这个 case：点「听歌报告」会掉到 default 渲染「基础设置」，
+        // 看上去就像「报告页没了 / 数据没了」。
+        return <Stats />
+      case 'device':
+        return <Device />
       case 'other':
         return <Other />
       case 'about':
