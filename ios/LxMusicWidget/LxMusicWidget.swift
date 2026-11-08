@@ -147,10 +147,19 @@ struct NowPlayingWidgetView: View {
       Spacer(minLength: 0)
 
       if entry.hasSong {
-        VStack(alignment: .leading, spacing: 2) {
-          ProgressView(value: entry.progress)
-            .progressViewStyle(.linear)
-            .tint(.primary)
+        VStack(alignment: .leading, spacing: 3) {
+          // 自绘进度条：ProgressView 的 .tint() 要 iOS 15+，而本扩展的
+          // deployment target 是 14.0（沿用主 App），用 Capsule 拼最稳。
+          GeometryReader { geo in
+            ZStack(alignment: .leading) {
+              Capsule()
+                .fill(Color.secondary.opacity(0.25))
+              Capsule()
+                .fill(Color.primary.opacity(0.85))
+                .frame(width: max(0, min(geo.size.width, geo.size.width * entry.progress)))
+            }
+          }
+          .frame(height: 3)
           HStack {
             Text(formatTime(entry.elapsed))
             Spacer(minLength: 0)
