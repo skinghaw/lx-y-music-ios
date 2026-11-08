@@ -12,6 +12,7 @@ static NSString *const kLXWidgetKeyPosition = @"lx_now_position";
 static NSString *const kLXWidgetKeyDuration = @"lx_now_duration";
 static NSString *const kLXWidgetKeyCover = @"lx_now_cover";
 static NSString *const kLXWidgetKeyCoverUrl = @"lx_now_cover_url";
+static NSString *const kLXWidgetKeySongId = @"lx_now_song_id";
 
 /// 封面缓存在 App Group 容器的 Documents/LXCovers/ 下
 static NSString *const kLXCoverDirName = @"LXCovers";
@@ -78,8 +79,19 @@ RCT_EXPORT_METHOD(updateNowPlaying:(NSDictionary *)info) {
   double position = [info[@"position"] doubleValue];
   double duration = [info[@"duration"] doubleValue];
 
+  // 只有「歌变了 / 播放状态变了」才让 WidgetKit 重新渲染。
+  // 播放中的进度补推（每 20 秒一次）只更新数据，不再 reload ——
+  // 否则会吃掉系统给小组件的刷新预算，反而导致它长时间不刷新。
+  NSString *previousSongId = [defaults stringForKey:kLXWidgetKeySongId] ?: @"";
+  NSString *previousTitle = [defaults stringForKey:kLXWidgetKeyTitle] ?: @"";
+  BOOL previousPlaying = [defaults boolForKey:kLXWidgetKeyPlaying];
+  BOOL needsReload = ![songId isEqualToString:previousSongId] ||
+                     ![title isEqualToString:previousTitle] ||
+                     (isPlaying != previousPlaying);
+
   [defaults setObject:title forKey:kLXWidgetKeyTitle];
   [defaults setObject:artist forKey:kLXWidgetKeyArtist];
+  [defaults setObject:songId forKey:kLXWidgetKeySongId];
   [defaults setBool:isPlaying forKey:kLXWidgetKeyPlaying];
   [defaults setDouble:position forKey:kLXWidgetKeyPosition];
   [defaults setDouble:duration forKey:kLXWidgetKeyDuration];
@@ -98,8 +110,10 @@ RCT_EXPORT_METHOD(updateNowPlaying:(NSDictionary *)info) {
   }
   [defaults synchronize];
 
-  // 通知 WidgetKit 立即刷新（等效于 Swift 的 WidgetCenter.shared.reloadAllTimelines()）
-  [LXWidgetCenterBridge reloadAllTimelines];
+  if (needsReload) {
+    // 通知 WidgetKit 立即刷新（等效于 Swift 的 WidgetCenter.shared.reloadAllTimelines()）
+    [LXWidgetCenterBridge reloadAllTimelines];
+  }
 }
 
 @end
