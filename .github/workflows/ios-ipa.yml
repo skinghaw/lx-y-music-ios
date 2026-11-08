@@ -95,6 +95,11 @@ jobs:
         run: |
           mkdir -p build
           set -o pipefail
+          # 注意：**不要**在这里传 PRODUCT_BUNDLE_IDENTIFIER。
+          # 命令行级设置会覆盖所有 target，导致小组件扩展（LxMusicWidget.appex）
+          # 与主 App 拿到同一个 bundle id，装包时因 id 冲突直接失败。
+          # 主 App 的 id 已在 project.pbxproj 里写死为 com.LX-YMusic.shuhao，
+          # 小组件为 com.LX-YMusic.shuhao.widget。
           xcodebuild \
             -workspace "$IOS_WORKSPACE" \
             -scheme "$IOS_SCHEME" \
@@ -102,7 +107,6 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$DERIVED_DATA_PATH" \
-            PRODUCT_BUNDLE_IDENTIFIER="$IOS_BUNDLE_IDENTIFIER" \
             MARKETING_VERSION="$PACKAGE_VERSION" \
             CURRENT_PROJECT_VERSION="$PACKAGE_VERSION_CODE" \
             CODE_SIGNING_ALLOWED=NO \
