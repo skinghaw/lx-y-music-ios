@@ -2,5 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- CarPlay 音频车机权限。
+	     该权限需要 Apple 审核通过的 CarPlay Audio 资格：未签名包 / 免费签名不会生效，
+	     用自己带该资格的开发者证书重签时才会真正写进系统。 -->
+	<key>com.apple.developer.carplay-audio</key>
+	<true/>
 </dict>
 </plist>

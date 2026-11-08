@@ -7279,6 +7279,13 @@ static void LXDisableMetalPerformanceHudDiagnostic(void) {
 {
   (void)application;
   (void)options;
+  // CarPlay 车机场景必须走 Info.plist 里 CPTemplateApplicationScene 的配置
+  // （UISceneDelegateClassName = LXCarPlaySceneDelegate）。这里如果仍然返回 Phone
+  // 配置，系统会把车机场景当成普通 UIWindowScene 建出来，result: CarPlay 不出现、
+  // 手机侧反而多一个空窗口。返回 nil = 让系统按 Info.plist 匹配。
+  if ([connectingSceneSession.role isEqualToString:@"CPTemplateApplicationSceneSessionRoleApplication"]) {
+    return nil;
+  }
   UISceneConfiguration *configuration = [[UISceneConfiguration alloc] initWithName:@"Phone" sessionRole:UIWindowSceneSessionRoleApplication];
   configuration.delegateClass = [SceneDelegate class];
   return configuration;

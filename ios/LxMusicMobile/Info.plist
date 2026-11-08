@@ -137,8 +137,11 @@
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
+		<!-- CarPlay 需要与手机同时存在两个场景，必须允许 multiple scenes；
+		     手机侧仍然是单窗口（RN AppDelegate 只创建一个 window），
+		     对 iPhone / iPad 的界面行为没有影响。 -->
 		<key>UIApplicationSupportsMultipleScenes</key>
-		<false/>
+		<true/>
 		<key>UISceneConfigurations</key>
 		<dict>
 			<key>UIWindowSceneSessionRoleApplication</key>
@@ -146,6 +149,18 @@
 				<dict>
 					<key>UISceneConfigurationName</key>
 					<string>Phone</string>
+				</dict>
+			</array>
+			<!-- CarPlay 车机界面：由 LXCarPlaySceneDelegate 接管 CPInterfaceController -->
+			<key>CPTemplateApplicationSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneClassName</key>
+					<string>CPTemplateApplicationScene</string>
+					<key>UISceneConfigurationName</key>
+					<string>CarPlay</string>
+					<key>UISceneDelegateClassName</key>
+					<string>LXCarPlaySceneDelegate</string>
 				</dict>
 			</array>
 		</dict>

@@ -8,7 +8,6 @@ import commonActions from '@/store/common/action'
 import settingState from '@/store/setting/state'
 import { bootLog } from '@/utils/bootLog'
 import { cheatTip } from '@/utils/tools'
-import initUiMode from './uiMode'
 import { mkdir, readDir, moveFile, existsFile } from '@/utils/fs'
 import { getDefaultDownloadPath } from '@/utils/downloadPath'
 import { getDownloadTasks, saveDownloadTasks } from '@/utils/data/download'
@@ -16,6 +15,8 @@ import downloadActions from '@/store/download/action'
 import { startCookieKeepAlive } from '@/utils/cookieKeepAlive'
 import { withTimeout } from '@/utils/withTimeout'
 import defaultSetting from '@/config/defaultSetting'
+import initUiMode from './uiMode'
+import initCarPlay from './carPlay'
 import { initDeeplink } from './deeplink'
 import initCommonState from './common'
 import initSync from './sync'
@@ -89,6 +90,14 @@ export default async() => {
   // 听歌统计：只读本地缓存，失败不影响启动
   void initPlayStats().catch((err: any) => { bootLog(`Play stats init failed: ${err?.message ?? err}`) })
   bootLog('Play stats inited.')
+
+  // CarPlay：原生模块不存在时内部直接 no-op（Android / 未编译进工程）
+  try {
+    initCarPlay()
+    bootLog('CarPlay inited.')
+  } catch (err: any) {
+    bootLog(`CarPlay init failed: ${err?.message ?? err}`)
+  }
 
   startCookieKeepAlive()
   bootLog('Cookie keepalive inited.')
