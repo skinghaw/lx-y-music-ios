@@ -1,12 +1,13 @@
 import { forwardRef, useImperativeHandle, useRef, useCallback } from 'react'
 import { View, StyleSheet, TouchableOpacity } from 'react-native'
-import Modal, { type ModalType } from '@/components/common/Modal'
 import WebView, { type WebViewNavigation } from 'react-native-webview'
+import Modal, { type ModalType } from '@/components/common/Modal'
 import { useTheme } from '@/store/theme/hook'
 import { useStatusbarHeight } from '@/store/common/hook'
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
 import { toast } from '@/utils/tools'
+import { updateSetting } from '@/core/common'
 
 const LOGIN_URL = 'https://music.youtube.com/'
 const SUCCESS_URL_FLAG = 'music.youtube.com'
@@ -61,7 +62,8 @@ export default forwardRef<YouTubeLoginModalType, {}>((props, ref) => {
     const cookie = event.nativeEvent.data
     if (!cookie?.includes('SAPISID=')) return
 
-    loggedInRef.current = true;
+    loggedInRef.current = true
+    updateSetting({ 'common.yt_cookie': cookie });
     (global.app_event as any).emit('yt-cookie-set', cookie)
     toast('登录成功，已自动获取Cookie！')
     handleClose()

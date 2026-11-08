@@ -1,7 +1,7 @@
 import { forwardRef, useImperativeHandle, useRef, useState, useEffect, useCallback, useMemo } from 'react'
+import { FlatList, View, TouchableOpacity } from 'react-native'
 import AnimatedSlideUpPanel, { type AnimatedSlideUpPanelType } from '@/components/common/AnimatedSlideUpPanel'
 import { useI18n } from '@/lang'
-import { FlatList, View, TouchableOpacity } from 'react-native'
 import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
 import playerState from '@/store/player/state'
@@ -159,6 +159,22 @@ export default forwardRef<PlayerPlaylistType, {}>((props, ref) => {
     const index = playlist.findIndex(item => getMusicId(item) === playerMusicInfo.id)
     return { activeIndex: index, totalCount: playlist.length }
   }, [playlist, playerMusicInfo.id])
+
+  // 面板打开期间切歌（自动下一首 / 点其他行）也要跟随定位：
+  // initialScrollIndex 只在挂载时生效，面板一直开着时它不会重新计算，
+  // 于是当前歌曲跑到屏幕外，标题的「n / 总」在变、列表却停在原处。
+  const flatListRef = useRef<FlatList<LX.Player.PlayMusic>>(null)
+  const prevActiveIndexRef = useRef(-1)
+  useEffect(() => {
+    const prev = prevActiveIndexRef.current
+    prevActiveIndexRef.current = activeIndex
+    if (!isVisible || activeIndex < 0 || activeIndex === prev) return
+    requestAnimationFrame(() => {
+      try {
+        flatListRef.current?.scrollToIndex({ index: activeIndex, viewPosition: 0.4, animated: true })
+      } catch {}
+    })
+  }, [activeIndex, isVisible])
 
   useEffect(() => {
     if (!isVisible) return
@@ -334,6 +350,7 @@ export default forwardRef<PlayerPlaylistType, {}>((props, ref) => {
             </TouchableOpacity>
           </View>
           <FlatList
+            ref={flatListRef}
             style={styles.list}
             data={playlist}
             renderItem={renderItem}

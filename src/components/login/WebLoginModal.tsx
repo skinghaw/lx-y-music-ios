@@ -1,15 +1,16 @@
 import { forwardRef, useImperativeHandle, useRef, useCallback, useEffect } from 'react'
 import { View, StyleSheet, TouchableOpacity } from 'react-native'
-import Modal, { type ModalType } from '@/components/common/Modal'
 import WebView, { type WebViewNavigation } from 'react-native-webview'
+import CookieManager from '@react-native-cookies/cookies'
+import Modal, { type ModalType } from '@/components/common/Modal'
 import { useTheme } from '@/store/theme/hook'
 import { useStatusbarHeight } from '@/store/common/hook'
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
 import { toast } from '@/utils/tools'
 import wyApi from '@/utils/musicSdk/wy/user'
-import CookieManager from '@react-native-cookies/cookies'
 import { designRadius, designSpacing, designTypography } from '@/theme/DesignTokens'
+import { updateSetting } from '@/core/common'
 
 
 const LOGIN_URL = 'https://music.163.com/m/login'
@@ -137,7 +138,8 @@ export default forwardRef<WebLoginModalType, {}>((props, ref) => {
       logCookiePreview(cookie)
       await wyApi.getUid(cookie)
 
-      loggedInRef.current = true;
+      loggedInRef.current = true
+      updateSetting({ 'common.wy_cookie': cookie });
       (global.app_event as any).emit('wy-cookie-set', cookie)
       toast('登录成功，已自动获取Cookie！')
       handleClose()

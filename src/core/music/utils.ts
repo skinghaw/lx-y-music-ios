@@ -447,15 +447,38 @@ export const removeMusicUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.
 }
 export const QUALITY_RANK: readonly LX.Quality[] = ['master', 'atmos_plus', 'atmos', 'hires', 'flac24bit', 'flac', '320k', '192k', '128k']
 
+/**
+ * 选音质。
+ *
+ * ⚠️ 历史 bug（用户实测：我的/收藏歌单里的歌一律 128k，设置里的「优先播放的音质」形同虚设）：
+ * 旧实现无条件以 `meta._qualitys` 为准挑档位。但 `_qualitys` **经常是不完整的**：
+ *   - 平台歌单 / 榜单 / 收藏列表接口只回 128k 一条；
+ *   - 从备份（KMusic / 落雪 lxmc）导入的歌，meta 里甚至只有 `{}`；
+ *   - 换源写回、老版本数据同样可能缺档。
+ * 于是「用户设了 320k/flac → 本地表里没有 → 直接降到 128k」，接口根本没被问过。
+ *
+ * 现在的规则：
+ *   1. 首选音质非法（不在 QUALITY_RANK）→ 退回 320k（与 defaultSetting 的默认值一致），不再退 128k；
+ *   2. `_qualitys` 少于两个档位 → 视为「不可信」，直接返回首选音质，让平台接口自己决定
+ *      （接口层面降级由 handleGetOnlineMusicUrl 的 fallback 链兜住）；
+ *   3. `_qualitys` 看起来完整（≥2 档）→ 沿用原逻辑：从首选档位往下找第一个可用档位。
+ */
 export const getPlayQuality = (
   preferredQuality: LX.Quality,
   musicInfo: LX.Music.MusicInfoOnline,
 ): LX.Quality => {
-  const availableQualities = musicInfo.meta._qualitys
+  const availableQualities = musicInfo.meta?._qualitys ?? {}
 
   const validPreferredQuality = QUALITY_RANK.includes(preferredQuality)
     ? preferredQuality
-    : '128k'
+    : '320k'
+
+  const availableList = Object.keys(availableQualities).filter(q => QUALITY_RANK.includes(q as LX.Quality))
+  if (availableList.length < 2) {
+    // 档位表不可信（空表 / 只有一条）：按用户设置去请求，交给接口降级
+    console.log(`[音质选择] 偏好: ${preferredQuality} -> 直接请求: ${validPreferredQuality}（可用档位不可信: ${availableList.join(',') || '空'}）`)
+    return validPreferredQuality
+  }
 
   const startIndex = QUALITY_RANK.indexOf(validPreferredQuality)
 
@@ -469,8 +492,39 @@ export const getPlayQuality = (
     }
   }
 
-  console.log(`[音质选择] 偏好: ${preferredQuality} -> 兜底: 128k`)
-  return '128k'
+  // 首选比所有可用档位都低（例如只回了 hires）→ 用最高的那个，而不是降到 128k
+  const highest = QUALITY_RANK.find(quality => availableQualities[quality])
+  if (highest) {
+    console.log(`[音质选择] 偏好: ${preferredQuality} -> 取最高可用: ${highest}`)
+    return highest
+  }
+
+  console.log(`[音质选择] 偏好: ${preferredQuality} -> 兜底请求: ${validPreferredQuality}`)
+  return validPreferredQuality
+}
+
+/**
+ * 构造「从目标音质往下」的请求候选链。
+ *
+ * 目标档位不在（可能不完整的）可用表里时，也要把它排在最前面：否则
+ * 「平台歌单/收藏列表只回了 128k」的歌会被直接锁死在 128k —— 用户设置里的
+ * 「优先播放的音质」根本没机会被请求到（见 getPlayQuality 的历史 bug 说明）。
+ */
+export const buildQualityFallbackChain = (
+  targetQuality: LX.Quality,
+  availableQualities: LX.Quality[],
+): LX.Quality[] => {
+  const sortedAvailable = availableQualities
+    .filter(q => QUALITY_RANK.includes(q))
+    .sort((a, b) => QUALITY_RANK.indexOf(a) - QUALITY_RANK.indexOf(b))
+
+  if (sortedAvailable.includes(targetQuality)) {
+    return sortedAvailable.slice(sortedAvailable.indexOf(targetQuality))
+  }
+
+  const startIndex = QUALITY_RANK.indexOf(targetQuality)
+  const rankChain = (startIndex >= 0 ? QUALITY_RANK.slice(startIndex) : QUALITY_RANK) as LX.Quality[]
+  return [targetQuality, ...rankChain].filter((q, i, arr) => arr.indexOf(q) === i)
 }
 
 export const getOnlineOtherSourceMusicUrl = async({
@@ -608,14 +662,7 @@ export const getOnlineOtherSourceMusicUrl = async({
   }
 
   const availableQualities = Object.keys(musicInfo.meta._qualitys ?? {}) as LX.Quality[]
-  const sortedQualities = availableQualities
-    .filter(q => QUALITY_RANK.includes(q))
-    .sort((a, b) => QUALITY_RANK.indexOf(a) - QUALITY_RANK.indexOf(b))
-
-  const startIndex = sortedQualities.indexOf(itemQuality)
-  const fallbackQualities = startIndex >= 0
-    ? sortedQualities.slice(startIndex)
-    : sortedQualities
+  const fallbackQualities = buildQualityFallbackChain(itemQuality, availableQualities)
 
   userApiLog.info('[换源播放]   未命中缓存，发起网络请求获取播放地址')
 
@@ -780,14 +827,7 @@ export const handleGetOnlineMusicUrl = async({
   }
 
   const availableQualities = Object.keys(musicInfo.meta._qualitys ?? {}) as LX.Quality[]
-  const sortedQualities = availableQualities
-    .filter(q => QUALITY_RANK.includes(q))
-    .sort((a, b) => QUALITY_RANK.indexOf(a) - QUALITY_RANK.indexOf(b))
-
-  const startIndex = sortedQualities.indexOf(targetQuality)
-  const fallbackQualities = startIndex >= 0
-    ? sortedQualities.slice(startIndex)
-    : sortedQualities
+  const fallbackQualities = buildQualityFallbackChain(targetQuality, availableQualities)
 
   return tryGetMusicUrlWithFallback(fallbackQualities)
     .then(({ url, type }) => {

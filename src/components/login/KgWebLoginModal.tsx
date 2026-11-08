@@ -8,6 +8,7 @@ import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
 import { toast } from '@/utils/tools'
 import { sendCaptcha, loginByPhone, buildCookieString, getVerifyInfo, verifyUserInfo } from '@/utils/musicSdk/kg/utils/api'
+import { updateSetting } from '@/core/common'
 
 export interface KgWebLoginModalType { show: () => void }
 
@@ -112,7 +113,7 @@ const KgWebLoginModal = forwardRef<KgWebLoginModalType, object>((_, ref) => {
     if (!pendingData) return; setShowMultiAccount(false); setLogging(true)
     try {
       const r = await loginByPhone(pendingData.mobile, pendingData.code, () => {}, userId)
-      if (r.success && r.data) { (global.app_event as any).emit('kg-cookie-set', buildCookieString(r.data)); toast('登录成功！'); handleClose() } else toast(r.message || '登录失败')
+      if (r.success && r.data) { updateSetting({ 'common.kg_cookie': buildCookieString(r.data) }); (global.app_event as any).emit('kg-cookie-set', buildCookieString(r.data)); toast('登录成功！'); handleClose() } else toast(r.message || '登录失败')
     } catch { toast('登录失败') } finally { setLogging(false); setPendingData(null) }
   }, [pendingData, handleClose])
 
@@ -122,7 +123,7 @@ const KgWebLoginModal = forwardRef<KgWebLoginModalType, object>((_, ref) => {
     setLogging(true)
     try {
       const r = await loginByPhone(phone, code, () => {})
-      if (r.success && r.data) { (global.app_event as any).emit('kg-cookie-set', buildCookieString(r.data)); toast('登录成功！'); handleClose() } else if (r.message?.includes('34175')) { setPendingData({ mobile: phone, code }); setShowMultiAccount(true) } else toast(r.message || '登录失败')
+      if (r.success && r.data) { updateSetting({ 'common.kg_cookie': buildCookieString(r.data) }); (global.app_event as any).emit('kg-cookie-set', buildCookieString(r.data)); toast('登录成功！'); handleClose() } else if (r.message?.includes('34175')) { setPendingData({ mobile: phone, code }); setShowMultiAccount(true) } else toast(r.message || '登录失败')
     } catch { toast('登录失败') } finally { setLogging(false) }
   }, [phone, code, handleClose])
 

@@ -1,14 +1,15 @@
 import { forwardRef, useImperativeHandle, useRef, useCallback, useEffect, useState } from 'react'
 import { View, StyleSheet, TouchableOpacity, Animated } from 'react-native'
-import Modal, { type ModalType } from '@/components/common/Modal'
 import WebView, { type WebViewNavigation } from 'react-native-webview'
+import CookieManager from '@react-native-cookies/cookies'
+import Modal, { type ModalType } from '@/components/common/Modal'
 import { useTheme } from '@/store/theme/hook'
 import { useStatusbarHeight } from '@/store/common/hook'
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
 import { toast } from '@/utils/tools'
-import CookieManager from '@react-native-cookies/cookies'
 import { designRadius, designSpacing, designTypography } from '@/theme/DesignTokens'
+import { updateSetting } from '@/core/common'
 
 const LOGIN_URL = 'https://y.qq.com/n/ryqq/login'
 
@@ -125,6 +126,7 @@ const QQWebLoginModal = forwardRef<QQWebLoginModalType, object>((props, ref) => 
         return
       }
 
+      updateSetting({ 'common.tx_cookie': cookieString });
       (global.app_event as any).emit('tx-cookie-set', cookieString)
       toast('Cookie获取成功！')
       handleClose()
@@ -137,7 +139,8 @@ const QQWebLoginModal = forwardRef<QQWebLoginModalType, object>((props, ref) => 
   const handleLogout = async() => {
     console.log('QQ登录: 用户点击退出登录')
     try {
-      await CookieManager.clearAll();
+      await CookieManager.clearAll()
+      updateSetting({ 'common.tx_cookie': '' });
       (global.app_event as any).emit('tx-cookie-set', '')
       toast('已退出登录')
       if (webViewRef.current) {

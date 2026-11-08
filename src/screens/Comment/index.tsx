@@ -345,21 +345,19 @@ export default memo(({ componentId }: { componentId: string }) => {
               ))}
           </View>
           <View style={styles.rightBar}>
-            {actualSource
-              ? (
-                <TouchableOpacity
-                  onPress={handleSwitchSource}
-                  disabled={isSwitching}
-                  style={styles.sourceBtn}
-                >
-                  <Text size={12} color={theme['c-600']} numberOfLines={1}>
-                    {isSwitching
-                      ? t('comment_switch_source_short')
-                      : t(`source_alias_${actualSource}` as any)}
-                  </Text>
-                </TouchableOpacity>
-                )
-              : null}
+            <TouchableOpacity
+              onPress={handleSwitchSource}
+              disabled={isSwitching}
+              style={styles.sourceBtn}
+            >
+              <Text size={12} color={theme['c-600']} numberOfLines={1}>
+                {isSwitching
+                  ? t('comment_switch_source_short')
+                  : actualSource
+                    ? t(`source_alias_${actualSource}` as any)
+                    : t('comment_switch_source')}
+              </Text>
+            </TouchableOpacity>
             <TouchableOpacity onPress={refreshComment} style={{ ...styles.btn, width: BAR_HEIGHT }}>
               <Icon name="available_updates" size={20} color={theme['c-600']} />
             </TouchableOpacity>

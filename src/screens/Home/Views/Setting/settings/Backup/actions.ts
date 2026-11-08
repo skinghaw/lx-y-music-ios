@@ -7,7 +7,8 @@ import {
   overwriteListMusics,
 } from '@/core/list'
 import { updateSetting } from '@/core/common'
-import { filterSensitiveSettingsForSync, getAllDataForSync } from '@/core/sync/syncHelpers'
+import { filterSensitiveSettingsForSync } from '@/core/sync/syncHelpers'
+import { buildLxBackupData } from '@/core/sync/lxBackupFile'
 import { overwriteUserApis } from '@/core/userApi'
 import { filterMusicList, fixNewMusicInfoQuality, toNewMusicInfo } from '@/utils'
 import { savePlayHistory } from '@/utils/data'
@@ -231,7 +232,12 @@ const importPlayList = async(path: string) => {
       break
     case 'allData_v2':
       if (!(await showConfirm())) return true
+      // ① 本 App 导出的「allData_v2 外壳 + data 扩展」→ 走全量恢复（歌单/历史/统计/下载/自定义源）
+      if (configData.data?.lists) return importBackupData(configData.data as LX.ConfigFile.AllDataV3['data'])
+      // ② 电脑版落雪原生导出（只有 type/setting/playList）→ 只恢复歌单，
+      //    不写 setting：两端的设置键并不完全等价，覆盖会带出手机端不存在的配置。
       await importNewListData(configData.playList)
+      if (configData.setting) toast(global.i18n.t('setting_backup_all_import_list_only'))
       break
     case 'allData_v3':
       return importBackupData(configData.data as LX.ConfigFile.AllDataV3['data'])
@@ -270,15 +276,10 @@ export const handleImportList = (path: string) => {
 }
 
 const exportAllList = async(path: string) => {
-  const data: LX.ConfigFile.AllDataV3 = JSON.parse(
-    JSON.stringify({
-      type: 'allData_v3',
-      data: await getAllDataForSync(),
-    }),
-  )
+  const data = await buildLxBackupData()
 
   try {
-    await handleSaveFile(path + '/lx_backup.lxmc', data)
+    await handleSaveFile(path + '/lx_datas_v2.lxmc', data)
   } catch (error: any) {
     log.error(error.stack)
     throw error
@@ -300,12 +301,7 @@ export const handleExportList = (path: string) => {
 
 // iOS 导出：写入指定文件（供系统分享面板使用）
 export const handleExportListToFile = async(filePath: string) => {
-  const data: LX.ConfigFile.AllDataV3 = JSON.parse(
-    JSON.stringify({
-      type: 'allData_v3',
-      data: await getAllDataForSync(),
-    }),
-  )
+  const data = await buildLxBackupData()
 
   try {
     await handleSaveFile(filePath, data)

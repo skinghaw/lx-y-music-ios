@@ -17,6 +17,7 @@ import downloadState from '@/store/download/state'
 import { flushPlayStats, getPlayStatsData, mergePlayStats } from '@/core/playStats'
 import { getOperationQueue, clearOperationQueue, loadOperationQueue } from './opQueue'
 import { filterSensitiveSettingsForSync, getAllDataForSync } from './syncHelpers'
+import { buildLxBackupData } from './lxBackupFile'
 
 let listsChanged = false
 let isSyncing = false
@@ -410,6 +411,29 @@ export async function manualDownloadLists() {
   }
 }
 
+/**
+ * 云端额外放一份「落雪格式」全量备份 `lx_datas_v2.json`（电脑版落雪可直接导入）。
+ *
+ * 原有的分文件同步（lists / settings / play_stats / user_apis）保持不变 ——
+ * 这份快照只是**额外**产物，方便用户在电脑版里「导入全部数据」。
+ * 用 .json 而不是 .lxmc 是刻意的：桌面版 readLxConfigFile 对 .json 走明文、
+ * 对 .lxmc 走 gunzip，两者都支持；而 WebDAV 上传二进制 gzip 容易在部分网盘上被
+ * 破坏，明文最稳。桌面版导入对话框的过滤器本身就包含 json。
+ *
+ * 失败不影响同步结果，只记日志。
+ */
+async function uploadLxBackupSnapshot() {
+  try {
+    const path = settingState.setting['sync.webdav.path'] || '/LX_Music/'
+    const cleanPath = '/' + path.replace(/^\/|\/$/g, '')
+    const data = await buildLxBackupData()
+    await webdav.uploadFile(`${cleanPath}/lx_datas_v2.json`, JSON.stringify(data))
+    webDAVLog.info('[Backup] 已上传落雪格式快照 lx_datas_v2.json')
+  } catch (error: any) {
+    webDAVLog.warn(`[Backup] 落雪格式快照上传失败: ${error?.message ?? error}`)
+  }
+}
+
 export async function triggerWebDAVSync(isManual = false) {
   if (isSyncing) {
     if (isManual) toast('正在同步中，请稍后...')
@@ -549,6 +573,9 @@ export async function triggerWebDAVSync(isManual = false) {
         toast('歌单已是最新，无需同步')
       }
     }
+
+    // 同步成功后再落一份「落雪格式」快照（电脑版可导入），失败不影响同步结论
+    await uploadLxBackupSnapshot()
   } catch (error: any) {
     webDAVLog.error(`[Sync] Sync failed: ${error.stack ?? error.message}`)
     toast(`同步失败: ${error.message}`, 'long')

@@ -1,4 +1,3 @@
-import { playList } from '@/core/player/player'
 import { useMemo, useRef, useState, useEffect, forwardRef, useImperativeHandle, useCallback, type ReactElement } from 'react'
 import {
   FlatList,
@@ -6,6 +5,7 @@ import {
   type NativeSyntheticEvent,
   type FlatListProps, Keyboard, View,
 } from 'react-native'
+import { playList } from '@/core/player/player'
 
 import OnlineListItem from '@/components/OnlineList/ListItem'
 import listState from '@/store/list/state'
@@ -13,13 +13,9 @@ import playerState from '@/store/player/state'
 import { getListPosition, getListPrevSelectId, saveListPosition } from '@/utils/data'
 // import { useMusicList } from '@/store/list/hook'
 import { getListMusics } from '@/core/list'
-import ListItem, { ITEM_HEIGHT } from './ListItem'
-import { filterListMusic } from './listFilter'
 import { createStyle, getRowInfo } from '@/utils/tools'
 import { useHorizontalMode } from '@/utils/hooks'
 import { usePlayInfo, usePlayMusicInfo } from '@/store/player/hook'
-import type { Position } from './ListMenu'
-import type { SelectMode } from './MultipleModeBar'
 import { useActiveListId } from '@/store/list/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useBottomOverlayInset } from '@/store/common/hook'
@@ -27,6 +23,10 @@ import { usePhantomScrollGuard } from '@/utils/hooks/usePhantomScrollGuard'
 import Text from '@/components/common/Text'
 import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
+import type { SelectMode } from './MultipleModeBar'
+import type { Position } from './ListMenu'
+import { filterListMusic } from './listFilter'
+import ListItem, { ITEM_HEIGHT } from './ListItem'
 
 type FlatListType = FlatListProps<LX.Music.MusicInfo>
 
@@ -287,6 +287,39 @@ const List = forwardRef<ListType, ListProps>(
     }, [filterText])
 
     const activeIndex = usePlayIndex()
+
+    // 播放态变化时把当前歌曲滚进视野。
+    //
+    // 旧行为：只有在**挂载**那一刻（waitJumpListPositionRef）才会 scrollToIndex，
+    // 于是「在右栏歌单里点一首歌 → 播放了，但列表纹丝不动、当前行还在屏幕外」，
+    // 用户以为没生效（尤其 iPad 分栏下右栏是常驻的，永远不会重新挂载）。
+    // 这里补上「由点击/切歌引起的 index 变化」这一路的跟随滚动：
+    // 仅在 index 真的变了、且列表已有数据时滚，避免与「恢复上次滚动位置」互相打断。
+    const prevActiveIndexRef = useRef(-1)
+    useEffect(() => {
+      const prev = prevActiveIndexRef.current
+      prevActiveIndexRef.current = activeIndex
+      if (activeIndex < 0) return
+      if (activeIndex === prev) return
+      if (!listDataRef.current.length) return
+      // 过滤状态下可见行数可能小于原表，下标映射到「可见行」
+      const visibleIndex = filterStateRef.current
+        ? visibleList.findIndex((info) => info.id === listDataRef.current[activeIndex]?.id)
+        : activeIndex
+      if (visibleIndex < 0) return
+      const columns = rowInfoRef.current.rowNum ?? 1
+      // 等一帧：切歌与新行数据到齐后再定位，否则可能滚到旧布局上
+      requestAnimationFrame(() => {
+        try {
+          flatListRef.current?.scrollToIndex({
+            index: Math.floor(visibleIndex / columns),
+            viewPosition: 0.4,
+            animated: true,
+          })
+        } catch {}
+      })
+    }, [activeIndex, visibleList])
+
     const handlePlay = (index: number) => {
       void playList(listState.activeListId, index)
     }
