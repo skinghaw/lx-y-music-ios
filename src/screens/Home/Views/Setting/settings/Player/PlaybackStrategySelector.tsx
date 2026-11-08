@@ -41,7 +41,11 @@ const PlaybackStrategySelector = memo(() => {
   }, [])
 
   return (
-    <SubTitle title={t('auto_switch_strategy_playback_strategy')}>
+    <SubTitle
+      title={t('auto_switch_strategy_playback_strategy')}
+      collapsible
+      sectionId="setting_play_playback_strategy"
+    >
       <Text style={styles.hint} color={theme['c-font-label']} size={12}>
         {t('auto_switch_strategy_playback_strategy_tip')}
       </Text>

@@ -734,6 +734,7 @@
   "auto_switch_strategy_toggle_platform_enable": "播放失败时自动换平台",
   "auto_switch_strategy_toggle_platform_tip": "匹配其他平台的同版本歌曲；原平台始终优先",
   "auto_switch_strategy_platform_add": "可添加的平台",
+  "auto_switch_strategy_platform_order_tip": "其他平台按此顺序尝试",
   "auto_switch_strategy_participating_source": "参与音源与顺序",
   "auto_switch_strategy_participating_count": "{count} 个备用音源参与 · 新导入默认加入",
   "auto_switch_strategy_participating_add": "可添加的音源",

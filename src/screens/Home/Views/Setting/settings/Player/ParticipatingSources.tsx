@@ -86,7 +86,11 @@ const ParticipatingSources = memo(() => {
   if (!enableAutoToggleSource) return null
 
   return (
-    <SubTitle title={t('auto_switch_strategy_participating_source')}>
+    <SubTitle
+      title={t('auto_switch_strategy_participating_source')}
+      collapsible
+      sectionId="setting_play_participating_sources"
+    >
       <Text style={styles.summary} color={theme['c-font-label']} size={12}>
         {t('auto_switch_strategy_participating_count', {
           count: effectiveIds.length,

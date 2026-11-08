@@ -80,6 +80,10 @@ const defaultSetting: LX.AppSetting = {
     setting_version: true,
     setting_basic_nav_menu: true,
     setting_basic_source_user_api: true,
+    // 自动切换策略的三组（与 FailureStrategy 一样可折叠）
+    setting_play_playback_strategy: true,
+    setting_play_auto_toggle_platform: true,
+    setting_play_participating_sources: true,
   },
 
   'player.startupAutoPlay': false,

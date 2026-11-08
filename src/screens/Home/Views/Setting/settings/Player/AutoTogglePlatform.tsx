@@ -72,7 +72,11 @@ const AutoTogglePlatform = memo(() => {
   )
 
   return (
-    <SubTitle title={t('auto_switch_strategy_toggle_platform')}>
+    <SubTitle
+      title={t('auto_switch_strategy_toggle_platform')}
+      collapsible
+      sectionId="setting_play_auto_toggle_platform"
+    >
       <CheckBoxItem
         check={enable}
         onChange={setEnable}
@@ -83,9 +87,14 @@ const AutoTogglePlatform = memo(() => {
         <View style={styles.list}>
           {platformIds.map((id, index) => (
             <View key={id} style={styles.row}>
-              <Text style={styles.rowLabel} color={theme['c-font']} numberOfLines={1}>
-                {sourceLabel(id)}
-              </Text>
+              <View style={styles.rowInfo}>
+                <Text style={styles.rowLabel} color={theme['c-font']} numberOfLines={1}>
+                  {index + 1}. {sourceLabel(id)}
+                </Text>
+                <Text style={styles.rowSub} size={11} color={theme['c-font-label']} numberOfLines={1}>
+                  {t('auto_switch_strategy_platform_order_tip')}
+                </Text>
+              </View>
               <View style={styles.rowActions}>
                 <TouchableOpacity
                   style={styles.iconBtn}
@@ -175,8 +184,17 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(128, 128, 128, 0.2)',
   },
   rowLabel: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
     fontSize: 15,
+  },
+  rowInfo: {
+    flexGrow: 1,
+    flexShrink: 1,
+    paddingRight: 8,
+  },
+  rowSub: {
+    marginTop: 2,
   },
   rowActions: {
     flexDirection: 'row',
