@@ -1,3 +1,4 @@
+import pako from 'pako'
 import * as webdav from '@/utils/webdav'
 import { overwriteListFull } from '@/core/list'
 import { confirmDialog, toast } from '@/utils/tools'
@@ -412,25 +413,34 @@ export async function manualDownloadLists() {
 }
 
 /**
- * 云端额外放一份「落雪格式」全量备份 `lx_datas_v2.json`（电脑版落雪可直接导入）。
+ * 云端额外放一份「落雪格式」全量备份 `lx_datas_v2.lxmc`（电脑版落雪可直接导入）。
  *
  * 原有的分文件同步（lists / settings / play_stats / user_apis）保持不变 ——
  * 这份快照只是**额外**产物，方便用户在电脑版里「导入全部数据」。
- * 用 .json 而不是 .lxmc 是刻意的：桌面版 readLxConfigFile 对 .json 走明文、
- * 对 .lxmc 走 gunzip，两者都支持；而 WebDAV 上传二进制 gzip 容易在部分网盘上被
- * 破坏，明文最稳。桌面版导入对话框的过滤器本身就包含 json。
+ *
+ * 编码与电脑版一致：`.lxmc` = gzip(JSON)，见其 `saveLxConfigFile`。
+ * 少数网盘对二进制 PUT 不友好，失败时退化为明文 `lx_datas_v2.json`
+ * （桌面版 readLxConfigFile 对 .json 走明文，两者都认）。
  *
  * 失败不影响同步结果，只记日志。
  */
 async function uploadLxBackupSnapshot() {
+  const path = settingState.setting['sync.webdav.path'] || '/LX_Music/'
+  const cleanPath = '/' + path.replace(/^\/|\/$/g, '')
   try {
-    const path = settingState.setting['sync.webdav.path'] || '/LX_Music/'
-    const cleanPath = '/' + path.replace(/^\/|\/$/g, '')
     const data = await buildLxBackupData()
-    await webdav.uploadFile(`${cleanPath}/lx_datas_v2.json`, JSON.stringify(data))
-    webDAVLog.info('[Backup] 已上传落雪格式快照 lx_datas_v2.json')
+    const json = JSON.stringify(data)
+    await webdav.uploadBinaryFile(`${cleanPath}/lx_datas_v2.lxmc`, Buffer.from(pako.gzip(json)))
+    webDAVLog.info('[Backup] 已上传落雪格式快照 lx_datas_v2.lxmc')
   } catch (error: any) {
-    webDAVLog.warn(`[Backup] 落雪格式快照上传失败: ${error?.message ?? error}`)
+    webDAVLog.warn(`[Backup] lxmc 快照上传失败，退化为明文 json: ${error?.message ?? error}`)
+    try {
+      const data = await buildLxBackupData()
+      await webdav.uploadFile(`${cleanPath}/lx_datas_v2.json`, JSON.stringify(data))
+      webDAVLog.info('[Backup] 已上传落雪格式快照 lx_datas_v2.json（明文兜底）')
+    } catch (fallbackError: any) {
+      webDAVLog.warn(`[Backup] 落雪格式快照上传失败: ${fallbackError?.message ?? fallbackError}`)
+    }
   }
 }
 

@@ -85,6 +85,26 @@ export async function uploadFile(path: string, content: string): Promise<void> {
 }
 
 /**
+ * 上传二进制内容（gzip 后的 .lxmc 等）。
+ *
+ * uploadFile 走的是 `content: string`，字符串会被当 UTF-8 文本编码，gzip 出来的字节
+ * 过一个来回就废了。这里直接传 Buffer/Uint8Array，并显式声明 octet-stream。
+ */
+export async function uploadBinaryFile(path: string, content: Uint8Array): Promise<void> {
+  const cli = await getClient()
+  if (!cli) throw new Error('WebDAV 未配置')
+
+  const dirPath = path.substring(0, path.lastIndexOf('/'))
+  await ensureDirectoryExists(cli, dirPath)
+
+  webDAVLog.info(`Uploading binary file to ${path} (${content.length} bytes)...`)
+  await cli.putFileContents(path, content, {
+    overwrite: true,
+    headers: { 'Content-Type': 'application/octet-stream' },
+  })
+}
+
+/**
  * Download file, return null if file does not exist.
  * @param path full file path
  */

@@ -3,6 +3,7 @@ import { View, TouchableOpacity, FlatList, ActivityIndicator, RefreshControl, An
 import { useMyList, useActiveListId, useListFetching } from '@/store/list/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { setActiveList, updateUserListPosition } from '@/core/list'
+import { setNavActiveId } from '@/core/common'
 import { fetchCoverUrl } from '@/core/music/coverUrl'
 import { getListMusics } from '@/utils/data'
 import { useTheme } from '@/store/theme/hook'
@@ -10,6 +11,7 @@ import { useI18n } from '@/lang'
 import Text from '@/components/common/Text'
 import Image from '@/components/common/Image'
 import { Icon } from '@/components/common/Icon'
+import { SvgIcon } from '@/components/common/SvgIcon'
 import { createStyle } from '@/utils/tools'
 import commonState from '@/store/common/state'
 import MusicList from './MusicList'
@@ -20,7 +22,7 @@ import ListMusicSort, { type ListMusicSortType } from './MyList/ListMusicSort'
 import DuplicateMusic, { type DuplicateMusicType } from './MyList/DuplicateMusic'
 import ListImportExport, { type ListImportExportType } from './MyList/ListImportExport'
 import { handleRemove, handleSync } from './MyList/listAction'
-import { LIST_IDS, COMPONENT_IDS } from '@/config/constant'
+import { LIST_IDS, COMPONENT_IDS, NAV_MENUS } from '@/config/constant'
 import { scaleSizeH } from '@/utils/pixelRatio'
 import { designRadius, designSpacing } from '@/theme/DesignTokens'
 import { useBottomOverlayInset } from '@/store/common/hook'
@@ -386,6 +388,27 @@ export default memo(() => {
 
   const userLists = useMemo(() => allList.filter(l => l.id !== LIST_IDS.DEFAULT && l.id !== LIST_IDS.LOVE && isListVisible(l.id)), [allList, isListVisible])
 
+  // 平台歌单入口：登录了对应平台（有 cookie）且没在「列表设置 → 我的页显示的歌单」里关掉。
+  // 列表设置里那几行本来就是按 `list.myListVisibility` 存的，之前只有底部「更多功能」读它，
+  // 导致「设置里勾上了 QQ 歌单，我的页却看不到入口」。
+  const wyCookie = useSettingValue('common.wy_cookie')
+  const kgCookie = useSettingValue('common.kg_cookie')
+  const txCookie = useSettingValue('common.tx_cookie')
+  const platformEntries = useMemo(() => {
+    const cookies: Record<string, string> = {
+      nav_my_playlist: wyCookie,
+      nav_followed_artists: wyCookie,
+      nav_subscribed_albums: wyCookie,
+      nav_kg_playlist: kgCookie,
+      nav_tx_playlist: txCookie,
+    }
+    return NAV_MENUS.filter((menu) => {
+      if (!(menu.id in cookies)) return false
+      if ((listVisibility as Record<string, boolean | undefined>)[menu.id] === false) return false
+      return !!cookies[menu.id]
+    })
+  }, [wyCookie, kgCookie, txCookie, listVisibility])
+
   if (animsRef.current.length !== userLists.length) {
     if (animsRef.current.length < userLists.length) {
       for (let i = animsRef.current.length; i < userLists.length; i++) {
@@ -738,6 +761,36 @@ export default memo(() => {
         </Text>
         <OpenList onOpenDetail={handleOpenImportedDetail} />
       </View>
+      {/*
+        平台歌单入口（网易歌单 / QQ歌单 / 酷狗歌单 / 关注歌手 / 收藏专辑）。
+        旧实现只在列表**最底部**的「更多功能」里出现，用户滚不到就以为「登录了也没入口」；
+        列表设置里明明有「我的页显示的歌单」开关，勾了却在列表里看不到对应行。
+        这里把它们作为列表顶部的一行行入口渲染，与歌单卡片同款样式，只显示
+        「已登录 + 未被列表设置关掉」的平台。
+      */}
+      {platformEntries.length
+        ? (
+          <View style={styles.platformBlock}>
+            {platformEntries.map((menu) => (
+              <TouchableOpacity
+                key={menu.id}
+                style={[styles.platformRow, { backgroundColor: theme['c-primary-light-900-alpha-300'] }]}
+                onPress={() => { setNavActiveId(menu.id) }}
+              >
+                <View style={[styles.platformIconBox, { backgroundColor: theme['c-primary-background'] }]}>
+                  {menu.icon.startsWith('svg:')
+                    ? <SvgIcon name={menu.icon.slice(4)} size={20} color={theme['c-primary']} />
+                    : <Icon name={menu.icon} size={20} color={theme['c-primary']} />}
+                </View>
+                <Text style={styles.platformLabel} size={16} color={theme['c-font']} numberOfLines={1}>
+                  {t(menu.id)}
+                </Text>
+                <Icon name="chevron-right" size={14} color={theme['c-350']} />
+              </TouchableOpacity>
+            ))}
+          </View>
+          )
+        : null}
     </>
   )
 
@@ -886,6 +939,30 @@ const styles = createStyle({
     marginBottom: designSpacing.sm,
     borderRadius: designRadius.md,
     overflow: 'hidden',
+  },
+  platformBlock: {
+    marginHorizontal: designSpacing.md,
+    marginBottom: designSpacing.xs,
+  },
+  platformRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 56,
+    paddingHorizontal: designSpacing.md,
+    marginBottom: designSpacing.sm,
+    borderRadius: designRadius.md,
+  },
+  platformIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: designRadius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  platformLabel: {
+    flex: 1,
+    marginLeft: designSpacing.md,
+    fontWeight: '700',
   },
   cardContent: {
     flex: 1,

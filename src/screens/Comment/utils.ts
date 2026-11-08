@@ -1,4 +1,4 @@
-import { toOldMusicInfo } from '@/utils'
+import { toNewMusicInfo, toOldMusicInfo } from '@/utils'
 import music from '@/utils/musicSdk'
 import { log } from '@/utils/log'
 import {
@@ -69,14 +69,27 @@ const resolveCommentMusicInfo = async(
     )
     const list = result?.list ?? []
     if (!list.length) return null
+    // 搜索结果可能是「旧格式」（带 songmid/_types，没有 meta）。这类对象直接喂给
+    // toOldMusicInfo 会在 `minfo.meta.songId` 上炸（Cannot read property 'songmid' of undefined），
+    // 所以统一先归一化成新格式，并且优先挑本来就带 meta 的候选。
+    const normalized: LX.Music.MusicInfoOnline[] = []
+    for (const item of list as any[]) {
+      if (item?.meta) {
+        normalized.push(item as LX.Music.MusicInfoOnline)
+        continue
+      }
+      const converted = toNewMusicInfo(item) as LX.Music.MusicInfoOnline | null
+      if (converted) normalized.push(converted)
+    }
+    if (!normalized.length) return null
     const name = target.musicInfo.name.trim()
     const singer = target.musicInfo.singer.trim()
-    const sameSong = list.find((item) => {
+    const sameSong = normalized.find((item) => {
       const itemName = (item.name ?? '').trim()
       const itemSinger = (item.singer ?? '').trim()
       return itemName === name && (!singer || itemSinger.includes(singer) || singer.includes(itemSinger))
     })
-    const picked = sameSong ?? list[0]
+    const picked = sameSong ?? normalized[0]
     log.info(`[评论] ${target.source} 用搜索补全歌曲信息: ${picked.name} - ${picked.singer}`)
     return picked
   } catch (error: any) {
@@ -97,11 +110,16 @@ const fetchCommentFromTarget = async(
   retryNum = 0,
 ): Promise<CommentInfo> => {
   const commentApi = (music as any)[target.source]?.comment
-  const fetcher = kind == 'hot' ? commentApi?.getHotComment : commentApi?.getComment
-  if (typeof fetcher != 'function') throw new Error('comment not supported')
+  const method = kind == 'hot' ? 'getHotComment' : 'getComment'
+  if (typeof commentApi?.[method] != 'function') throw new Error('comment not supported')
   try {
+    // ⚠️ 必须用 `commentApi[method](...)` 调用，**不能**先把方法取出来再调。
+    // 各平台 comment.js 里到处是 `this._requestObj` / `this.filterComment` / `this.replaceAt`，
+    // 一旦把方法从对象上摘下来，`this` 就变成 undefined —— Hermes 报的正是
+    // “undefined is not a function”（`this.filterComment(...)`）和
+    // “Cannot read property 'cancelHttp' of undefined”。这一条曾让**所有平台**的评论全挂。
     return await withTimeout(
-      fetcher(toOldMusicInfo(target.musicInfo), page, limit) as Promise<CommentInfo>,
+      commentApi[method](toOldMusicInfo(target.musicInfo), page, limit) as Promise<CommentInfo>,
       COMMENT_TIMEOUT,
       `${target.source} 评论`,
     )
@@ -152,14 +170,34 @@ const fetchCommentWithFallback = async(
 ): Promise<CommentInfo> => {
   const state = getCommentState(musicInfo)
 
+  // 首屏（page 1）拿到「0 条评论」也算不可用：用户要的是能看到的评论，
+  // 不是「接口成功但空空如也」。翻页时 0 条是正常的列表末尾，不触发换平台。
+  const isEmptyFirstPage = (info: CommentInfo) => page === 1 && info.comments.length === 0
+  let emptyFallback: CommentInfo | null = null
+
+  const takeResult = (info: CommentInfo, target: CommentTarget): CommentInfo | null => {
+    if (!isEmptyFirstPage(info)) {
+      state.current = target
+      return info
+    }
+    if (!emptyFallback) emptyFallback = info
+    log.info(`[评论] ${target.source} 首页 0 条，继续尝试其他平台`)
+    return null
+  }
+
   // ① 已锁定平台
-  if (state.current) {
+  const locked = state.current
+  if (locked) {
     try {
-      return await fetchCommentFromTarget(state.current, page, limit, kind)
+      const info = await fetchCommentFromTarget(locked, page, limit, kind)
+      const result = takeResult(info, locked)
+      if (result) return result
+      // 锁定的平台首页 0 条 → 放开，重新走完整链路
+      state.current = null
     } catch (error: any) {
       if (isCancelled(error)) throw error
       // 锁定的平台这次也取不到（接口抖动 / 风控）→ 放开，重新走完整链路
-      log.warn(`[评论] 已锁定平台 ${state.current.source} 失效，重新选择`)
+      log.warn(`[评论] 已锁定平台 ${locked.source} 失效，重新选择`)
       state.current = null
     }
   }
@@ -173,8 +211,8 @@ const fetchCommentWithFallback = async(
     }
     try {
       const info = await fetchCommentFromTargetWithRepair(target, page, limit, kind)
-      state.current = target
-      return info
+      const result = takeResult(info, target)
+      if (result) return result
     } catch (error: any) {
       if (isCancelled(error)) throw error
       log.warn(`[评论] 原平台 ${musicInfo.source} 不可用，尝试其他平台`)
@@ -187,14 +225,18 @@ const fetchCommentWithFallback = async(
     if (target.isOriginal) continue
     try {
       const info = await fetchCommentFromTargetWithRepair(target, page, limit, kind)
-      state.current = target
-      log.info(`[评论] 原平台不可用，已切换到 ${target.source} 的评论`)
-      return info
+      const result = takeResult(info, target)
+      if (result) {
+        log.info(`[评论] 原平台不可用，已切换到 ${target.source} 的评论`)
+        return result
+      }
     } catch (error: any) {
       if (isCancelled(error)) throw error
     }
   }
 
+  // 所有平台都只有 0 条：返回其中一份空结果，让界面显示「暂无评论」而不是报错。
+  if (emptyFallback) return emptyFallback
   throw new Error('没有可用的评论平台')
 }
 

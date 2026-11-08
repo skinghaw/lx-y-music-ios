@@ -124,46 +124,58 @@ export const toNewMusicInfo = (oldMusicInfo: any): LX.Music.MusicInfo | null => 
 }
 
 export const toOldMusicInfo = (minfo: LX.Music.MusicInfo): any => {
+  // meta 必须兜底：搜索结果 / 备份导入 / 老歌单里都可能出现没有 meta 的条目，
+  // 直接读 `minfo.meta.songId` 会在评论、歌词、下载等所有走这里的链路上抛
+  // “Cannot read property 'songmid' of undefined”（真机日志实锤）。
+  const meta = (minfo.meta ?? {}) as any
+  // 新版 MusicInfo 的 id 可能带 `tx_` / `wy_` 前缀，而评论 / 歌曲详情接口要的是裸 id。
+  // 只在完全没有 meta 的兜底路径上用到它，所以这里顺手去前缀，避免把 `tx_xxx` 当 songmid 发出去。
+  const rawId = typeof minfo.id === 'string' && minfo.id.startsWith(`${minfo.source}_`)
+    ? minfo.id.slice(minfo.source.length + 1)
+    : minfo.id
   const oInfo: Record<string, any> = {
     name: minfo.name,
     singer: minfo.singer,
     source: minfo.source,
-    songmid: (minfo.meta as any).songmid || minfo.meta.songId || (minfo.meta as any).id || minfo.id,
+    songmid: meta.songmid || meta.songId || meta.id || rawId,
     interval: minfo.interval,
-    albumName: minfo.meta.albumName,
-    img: minfo.meta.picUrl ?? '',
+    albumName: meta.albumName,
+    img: meta.picUrl ?? '',
     typeUrl: {},
   }
   if (minfo.source == 'local') {
-    oInfo.filePath = minfo.meta.filePath
-    oInfo.ext = minfo.meta.ext
+    oInfo.filePath = meta.filePath
+    oInfo.ext = meta.ext
     oInfo.albumId = ''
     oInfo.types = []
     oInfo._types = {}
   } else {
-    oInfo.albumId = minfo.meta.albumId
-    oInfo.types = minfo.meta.qualitys
-    oInfo._types = minfo.meta._qualitys
-    oInfo.noCopyrightRcmd = minfo.meta.noCopyrightRcmd
+    oInfo.albumId = meta.albumId
+    oInfo.types = meta.qualitys
+    oInfo._types = meta._qualitys
+    oInfo.noCopyrightRcmd = meta.noCopyrightRcmd
 
     switch (minfo.source) {
       case 'kg':
-        oInfo.hash = minfo.meta.hash
+        oInfo.hash = meta.hash || (minfo as any).hash || ''
         break
       case 'tx':
-        oInfo.strMediaMid = minfo.meta.strMediaMid || ''
-        oInfo.songmid = minfo.meta.songmid || (minfo as any).songmid || minfo.meta.songId || minfo.meta.id || minfo.id || minfo.meta.strMediaMid || ''
-        oInfo.albumMid = minfo.meta.albumMid || ''
-        oInfo.songId = minfo.meta.id || minfo.id || ''
+        oInfo.strMediaMid = meta.strMediaMid || ''
+        // songmid 只能是 mid，不能拿数字 songId / 带 tx_ 前缀的 id 兜底；
+        // 否则 tx 评论会先走 getSongId 的 `if (songId) return songId` 分支，把错误值当 topid。
+        oInfo.songmid = meta.songmid || (minfo as any).songmid || meta.strMediaMid || rawId || ''
+        oInfo.albumMid = meta.albumMid || ''
+        oInfo.songId = meta.id || ''
         break
       case 'mg':
-        oInfo.copyrightId = minfo.meta.copyrightId
-        oInfo.lrcUrl = minfo.meta.lrcUrl
-        oInfo.mrcUrl = minfo.meta.mrcUrl
-        oInfo.trcUrl = minfo.meta.trcUrl
+        oInfo.copyrightId = meta.copyrightId
+        oInfo.lrcUrl = meta.lrcUrl
+        oInfo.mrcUrl = meta.mrcUrl
+        oInfo.trcUrl = meta.trcUrl
+        oInfo.songId = meta.songId || meta.id || ''
         break
       case 'bilibili' as any:
-        oInfo._bilibiliData = (minfo.meta as any)._bilibiliData
+        oInfo._bilibiliData = meta._bilibiliData
         break
     }
   }

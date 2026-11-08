@@ -88,7 +88,9 @@ export default forwardRef<ListImportExportType, {}>((props, ref) => {
       // iOS：导出备份使用系统原生分享面板（UIActivityViewController）
       if (Platform.OS === 'ios') {
         toast(global.i18n.t('setting_backup_part_export_list_tip_zip'))
-        const tempFile = `${temporaryDirectoryPath}/lx_backup.lxmc`
+        // 文件名与电脑版「导出全部数据」保持一致，避免用户拿到 lx_backup.lxmc
+        // 以为不是落雪格式；内容由 handleSaveFile 统一 gzip，扩展名必须是 .lxmc。
+        const tempFile = `${temporaryDirectoryPath}/lx_datas_v2.lxmc`
         void handleExportListToFile(tempFile)
           .then(async() => shareFile(tempFile))
           .then(() => { toast(global.i18n.t('setting_backup_part_export_list_tip_success')) })
