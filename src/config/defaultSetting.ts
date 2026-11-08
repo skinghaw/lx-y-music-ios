@@ -1,3 +1,9 @@
+import {
+  DEFAULT_PLATFORM_PRIORITY,
+  DEFAULT_SOURCE_ORDER,
+  type PlayStrategy,
+} from './playStrategy'
+
 const defaultSetting: LX.AppSetting = {
   version: '2.0',
   'version.autoCheckUpdate': true,
@@ -100,6 +106,16 @@ const defaultSetting: LX.AppSetting = {
   'player.timeoutExitPlayed': true,
   'player.isAutoCleanPlayedList': false,
   'player.autoSkipOnError': true,
+  // 播放失败时的自动切换策略（见 config/playStrategy.ts）。
+  // 默认「自动切换音源」，与上游 allowToggleSource 恒为 true 的既有行为一致：
+  // 老用户升级后不会突然失去「取不到地址就换平台」的能力。
+  'player.playStrategy': 'toggleSource' as PlayStrategy,
+  // 参与自动换源的音源顺序（数组顺序即尝试顺序）
+  'player.toggleSourceOrder': [...DEFAULT_SOURCE_ORDER],
+  // 上述列表里未勾选的音源（不参与换源）
+  'player.toggleSourceDisabled': [] as string[],
+  // 自动换平台的平台优先级顺序
+  'player.platformPriority': [...DEFAULT_PLATFORM_PRIORITY],
   'player.soundEffect.enabled': false,
   'player.soundEffect.preset': 'none',
   'player.soundEffect.convolution.fileName': '',

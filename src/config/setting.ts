@@ -1,10 +1,10 @@
 import { storageDataPrefix, storageDataPrefixOld, NAV_MENUS } from '@/config/constant'
 import defaultSetting from '@/config/defaultSetting'
 import { getData, removeData, saveData } from '@/plugins/storage'
-import migrateSetting from './migrateSetting'
 import settingState from '@/store/setting/state'
-import { migrateMetaData, migrateListData } from './migrate'
 import { exitApp, tipDialog } from '@/utils/tools'
+import migrateSetting from './migrateSetting'
+import { migrateMetaData, migrateListData } from './migrate'
 
 const primitiveType = ['string', 'boolean', 'number']
 const checkPrimitiveType = (val: any): boolean => val === null || primitiveType.includes(typeof val)
@@ -17,7 +17,7 @@ const arraysEqual = (a: any[], b: any[]): boolean => {
   return true
 }
 
-const DEEP_KEYS = ['common.navStatus', 'common.navOrder', 'common.sectionExpandedStatus', 'search.enabledSources', 'common.navFlatOrder', 'common.discoveryPlatformOrder', 'list.myListVisibility']
+const DEEP_KEYS = ['common.navStatus', 'common.navOrder', 'common.sectionExpandedStatus', 'search.enabledSources', 'common.navFlatOrder', 'common.discoveryPlatformOrder', 'list.myListVisibility', 'player.toggleSourceOrder', 'player.toggleSourceDisabled', 'player.platformPriority']
 
 const mergeSetting = (
   originSetting: LX.AppSetting,

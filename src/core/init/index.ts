@@ -1,21 +1,14 @@
+import { Platform } from 'react-native'
+import RNFS from 'react-native-fs'
 import { initSetting, showPactModal, updateSetting } from '@/core/common'
 import registerPlaybackService from '@/plugins/player/service'
-import initTheme from './theme'
-import initI18n from './i18n'
-import initUserApi from './userApi'
-import initPlayer from './player'
-import dataInit from './dataInit'
-import initSync from './sync'
-import initCommonState from './common'
-import { initDeeplink } from './deeplink'
+import { initPlayStats } from '@/core/playStats'
 import { setApiSource } from '@/core/apiSource'
 import commonActions from '@/store/common/action'
 import settingState from '@/store/setting/state'
 import { bootLog } from '@/utils/bootLog'
 import { cheatTip } from '@/utils/tools'
 import initUiMode from './uiMode'
-import { Platform } from 'react-native'
-import RNFS from 'react-native-fs'
 import { mkdir, readDir, moveFile, existsFile } from '@/utils/fs'
 import { getDefaultDownloadPath } from '@/utils/downloadPath'
 import { getDownloadTasks, saveDownloadTasks } from '@/utils/data/download'
@@ -23,6 +16,14 @@ import downloadActions from '@/store/download/action'
 import { startCookieKeepAlive } from '@/utils/cookieKeepAlive'
 import { withTimeout } from '@/utils/withTimeout'
 import defaultSetting from '@/config/defaultSetting'
+import { initDeeplink } from './deeplink'
+import initCommonState from './common'
+import initSync from './sync'
+import dataInit from './dataInit'
+import initPlayer from './player'
+import initUserApi from './userApi'
+import initI18n from './i18n'
+import initTheme from './theme'
 
 let isFirstPush = true
 const handlePushedHomeScreen = async() => {
@@ -84,6 +85,10 @@ export default async() => {
 
   void initSync(setting)
   bootLog('Sync inited.')
+
+  // 听歌统计：只读本地缓存，失败不影响启动
+  void initPlayStats().catch((err: any) => { bootLog(`Play stats init failed: ${err?.message ?? err}`) })
+  bootLog('Play stats inited.')
 
   startCookieKeepAlive()
   bootLog('Cookie keepalive inited.')

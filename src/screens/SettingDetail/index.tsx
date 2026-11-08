@@ -29,6 +29,7 @@ import Other from '@/screens/Home/Views/Setting/settings/Other'
 import About from '@/screens/Home/Views/Setting/settings/About'
 import ThemeScreen from '@/screens/Home/Views/Setting/settings/ThemeScreen'
 import PlatformScreen from '@/screens/Home/Views/Setting/settings/PlatformScreen'
+import Stats from '@/screens/Home/Views/Setting/settings/Stats'
 
 const SETTING_COMPONENTS: Record<SettingScreenIds, ComponentType> = {
   theme: ThemeScreen,
@@ -39,6 +40,7 @@ const SETTING_COMPONENTS: Record<SettingScreenIds, ComponentType> = {
   download: Download,
   sync: Sync,
   backup: Backup,
+  stats: Stats,
   other: Other,
   about: About,
   basic: Basic,

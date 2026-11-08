@@ -8,10 +8,11 @@ import Text from '@/components/common/Text'
 import { scaleSizeH, scaleSizeW } from '@/utils/pixelRatio'
 import { HEADER_HEIGHT as _HEADER_HEIGHT, NAV_SHEAR_NATIVE_IDS } from '@/config/constant'
 import commonState from '@/store/common/state'
+import { handleShowArtistDetail } from '@/components/OnlineList/listAction'
+import SettingPopup, { type SettingPopupType } from '../../components/SettingPopup'
+import SourceQualityBadge from '../../components/SourceQualityBadge'
 import CommentBtn from './CommentBtn'
 import Btn from './Btn'
-import SettingPopup, { type SettingPopupType } from '../../components/SettingPopup'
-import { handleShowArtistDetail } from '@/components/OnlineList/listAction'
 
 export const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
 // 返回按钮在原有 42pt 宽的基础上再向外扩一圈触控范围，
@@ -104,10 +105,14 @@ const Title = ({ componentId }: { componentId: string }) => {
     <View style={styles.titleContent}>
       {musicInfo ? (
         <>
-          <Text numberOfLines={1} style={styles.title} size={14}>
-            {musicInfo.name}
-            {musicInfo.alias ? <Text color={theme['c-font-label']}> ({musicInfo.alias})</Text> : null}
-          </Text>
+          <View style={styles.titleRow}>
+            <Text numberOfLines={1} style={styles.title} size={14}>
+              {musicInfo.name}
+              {musicInfo.alias ? <Text color={theme['c-font-label']}> ({musicInfo.alias})</Text> : null}
+            </Text>
+            {/* 平台 + 音质标签：与竖屏播放页一致，同一行紧凑展示（不占额外高度） */}
+            <SourceQualityBadge inline />
+          </View>
           {singerRender}
         </>
       ) : null}
@@ -160,6 +165,10 @@ const styles = StyleSheet.create({
     flex: 1,
     // alignItems: 'center',
     justifyContent: 'center',
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   title: {
     // flex: 1,

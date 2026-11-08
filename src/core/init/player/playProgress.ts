@@ -1,3 +1,5 @@
+import BackgroundTimer from 'react-native-background-timer'
+import { AppState } from 'react-native'
 import { updateListMusics } from '@/core/list'
 import { isPendingRestorePlay, playNext } from '@/core/player/player'
 import { setMaxplayTime, setNowPlayTime } from '@/core/player/progress'
@@ -6,13 +8,11 @@ import { setCurrentTime, getDuration, getPosition, getPositionStamped, getPlayba
 import { formatPlayTime2 } from '@/utils/common'
 import { savePlayInfo } from '@/utils/data'
 import { throttleBackgroundTimer } from '@/utils/tools'
-import BackgroundTimer from 'react-native-background-timer'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import { onNowPlayingTruthProbe, onPlayerPosition, onPlayerSeeked } from '@/utils/nativeModules/utils'
 import { reanchorNowPlayingLyric, reportNowPlayingBridgeFailure, reportNowPlayingPlaybackTruth } from '@/utils/nativeModules/nowPlaying'
 import { syncNowPlayingState } from '@/core/player/nowPlaying'
-import { AppState } from 'react-native'
 // UI 平滑时钟：仅服务于逐字歌词高亮与歌词连续滚动的每帧插值，
 // 不参与歌词行同步（行高亮已交由歌词引擎内部 ticker 驱动）。
 import { audioClock } from '@/core/player/audioClock'
@@ -27,6 +27,7 @@ import {
   updateScrobblePlayTime,
   updateScrobbleTotalTime,
 } from '@/core/player/scrobble'
+import { recordPlayStart, recordPlayTime } from '@/core/playStats'
 
 // 对齐上游 usePlaybackPersistence 的保存语义：始终持久化播放位置，
 // time 按开关取值——「记住播放进度」开启存真实进度，关闭存 0（下次从头播）。
@@ -178,6 +179,8 @@ export default () => {
       verifyLyricLineSync(position * 1000)
 
       updateScrobblePlayTime(position)
+      // 听歌统计：与 scrobble 共用同一进度回调（增量、去 seek 跳跃）
+      recordPlayTime(position)
 
       // 缓冲恢复出声（长距离 seek 超过 300ms 快路径窗口、网络卡顿后）：缓冲期间
       // 控制中心进度基线外推已偏且无人重设——nativeFlac 路径无原生 seek 事件、
@@ -680,6 +683,8 @@ export default () => {
     // setMaxplayTime(playProgress.maxPlayTime)
     handlePause()
     updateScrobbleInfo()
+    // 听歌统计：新歌进入播放信息时计一次播放次数
+    recordPlayStart()
     // Skip the startup restore transition so we don't overwrite saved progress with 0.
     if (isRestoringCurrentMusic()) return
     isRestorePlayColdStart = false

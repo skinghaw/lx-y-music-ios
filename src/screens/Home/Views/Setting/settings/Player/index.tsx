@@ -1,5 +1,7 @@
 import { memo } from 'react'
 
+import { useSettingValue } from '@/store/setting/hook'
+import type { PlayStrategy } from '@/config/playStrategy'
 import Section from '../../components/Section'
 import IsSavePlayTime from './IsSavePlayTime'
 import IsAutoPlayOnStartup from './IsAutoPlayOnStartup'
@@ -16,14 +18,40 @@ import IsS2T from './IsS2T'
 import CardSelfCheck from './CardSelfCheck'
 import ClearCache from './ClearCache'
 import PlayHighQuality from './PlayHighQuality'
+import PlaybackStrategy from './PlaybackStrategy'
+import SourceOrderEditor from './SourceOrderEditor'
 
 export default memo(() => {
+  const strategy = useSettingValue('player.playStrategy') as PlayStrategy
+
   return (
     <Section>
+      <PlayHighQuality />
+      {/* 播放失败策略：4 选 1，选中项下方直接展示它用的那份顺序表 */}
+      <PlaybackStrategy />
+      {strategy === 'toggleSource'
+        ? (
+          <SourceOrderEditor
+            titleKey="setting_play_toggle_source_order"
+            tipKey="setting_play_toggle_source_order_tip"
+            orderSettingKey="player.toggleSourceOrder"
+            disabledSettingKey="player.toggleSourceDisabled"
+          />
+          )
+        : null}
+      {strategy === 'togglePlatform'
+        ? (
+          <SourceOrderEditor
+            titleKey="setting_play_platform_priority"
+            tipKey="setting_play_platform_priority_tip"
+            orderSettingKey="player.platformPriority"
+          />
+          )
+        : null}
+      <IsAutoSkipOnError />
       <IsSavePlayTime />
       <IsAutoPlayOnStartup />
       <IsAutoCleanPlayedList />
-      <IsAutoSkipOnError />
       <IsHandleAudioFocus />
       <IsEnableAudioOffload />
       <IsEnableAudioPreload />
@@ -34,7 +62,6 @@ export default memo(() => {
       <IsS2T />
       <CardSelfCheck />
       <ClearCache />
-      <PlayHighQuality />
     </Section>
   )
 })

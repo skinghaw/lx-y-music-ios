@@ -1,0 +1,86 @@
+/**
+ * 播放失败自动切换策略。
+ *
+ * 与上游的区别：上游把「取地址失败 → 换源」写死在 music 层（allowToggleSource 恒为
+ * true），用户既关不掉、也决定不了先试哪个平台。这里把它提成设置项：
+ *
+ *   playNext       直接放弃，交给「播放失败自动跳过」（不降音质、不刷新、不换源）
+ *   lowerQuality   只降音质重试（不刷新 URL、不换源）
+ *   toggleSource   降音质 → 刷新 URL ×2 → 按「参与音源」顺序换源
+ *   togglePlatform 降音质 → 刷新 URL ×2 → 按「平台优先级」换源
+ *
+ * 三份数据：
+ *   player.toggleSourceOrder     参与换源的音源「顺序」（全量，顺序即尝试顺序）
+ *   player.toggleSourceDisabled  上述列表里**未勾选**的音源（不参与换源）
+ *   player.platformPriority      平台优先级顺序（全部参与）
+ *
+ * 顺序表存全量而不是只存勾选项：这样后续版本新增平台时能自动补进列表，
+ * 老用户也能看到它、决定要不要勾选。
+ */
+
+export type PlayStrategy = 'playNext' | 'lowerQuality' | 'toggleSource' | 'togglePlatform'
+
+export const PLAY_STRATEGY_OPTIONS: Array<{ id: PlayStrategy, nameKey: string }> = [
+  { id: 'toggleSource', nameKey: 'setting_play_failure_toggle_source' },
+  { id: 'togglePlatform', nameKey: 'setting_play_failure_toggle_platform' },
+  { id: 'lowerQuality', nameKey: 'setting_play_failure_lower_quality' },
+  { id: 'playNext', nameKey: 'setting_play_failure_play_next' },
+]
+
+/**
+ * 可选音源（平台）ID。
+ *
+ * `git`（Gitcode）与 `qs`（汽水）虽然已从平台入口下线，但老歌单里的歌仍能取链播放，
+ * 所以仍然可以参与换源。
+ */
+export const PLAY_SOURCE_IDS: string[] = [
+  'kw',
+  'kg',
+  'tx',
+  'wy',
+  'mg',
+  'bilibili',
+  'git',
+  'qs',
+]
+
+export const DEFAULT_SOURCE_ORDER: string[] = [...PLAY_SOURCE_IDS]
+export const DEFAULT_PLATFORM_PRIORITY: string[] = [...PLAY_SOURCE_IDS]
+
+/** 策略是否启用「取地址失败后换源/换平台」 */
+export const isToggleStrategy = (strategy: string): boolean =>
+  strategy === 'toggleSource' || strategy === 'togglePlatform'
+
+/**
+ * 把持久化值规整成合法顺序表：过滤未知/重复 id，再把缺失的已知音源追加到末尾
+ * （新增平台自动补位），全部非法时回退到 fallback。
+ */
+export const normalizeSourceOrder = (value: unknown, fallback: string[] = DEFAULT_SOURCE_ORDER): string[] => {
+  const result: string[] = []
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (typeof item !== 'string') continue
+      if (!PLAY_SOURCE_IDS.includes(item)) continue
+      if (result.includes(item)) continue
+      result.push(item)
+    }
+  }
+  if (!result.length) return [...fallback]
+  for (const id of PLAY_SOURCE_IDS) {
+    if (!result.includes(id)) result.push(id)
+  }
+  return result
+}
+
+/** 规整「未勾选音源」集合：只保留已知 id，且去重 */
+export const normalizeDisabledSources = (value: unknown): string[] => {
+  const result: string[] = []
+  if (!Array.isArray(value)) return result
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    if (!PLAY_SOURCE_IDS.includes(item)) continue
+    if (result.includes(item)) continue
+    result.push(item)
+  }
+  return result
+}

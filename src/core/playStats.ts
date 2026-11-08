@@ -1,0 +1,350 @@
+import { getData, saveData } from '@/plugins/storage'
+import playerState from '@/store/player/state'
+import { log } from '@/utils/log'
+
+/**
+ * 听歌统计（听歌报告）。
+ *
+ * 设计要点 —— **为多设备同步而生**：
+ * 每条记录都带 `deviceId`，累加只发生在「本设备 + 当天 / 本设备 + 本首歌」这一行上；
+ * 云端合并时按 (id, deviceId) 取**最大值**（而不是相加），展示时再跨设备求和。
+ * 这样 iPhone 听 3 小时、iPad 听 1 小时，报告就是 4 小时，且同一份数据同步 N 次
+ * 也不会越滚越大（相加式合并的经典重复计数问题）。
+ */
+
+const STORAGE_KEY = '@play_stats_v1'
+const MAX_DAY_ENTRIES = 800
+const MAX_SONG_ENTRIES = 1200
+const SAVE_DEBOUNCE_MS = 5000
+
+export interface PlayStatsDayEntry {
+  /** 日期 yyyy-MM-dd */
+  id: string
+  deviceId: string
+  playStarts: number
+  listenedSeconds: number
+}
+
+export interface PlayStatsSongEntry {
+  /** 歌曲 id */
+  id: string
+  deviceId: string
+  name: string
+  artist: string
+  playCount: number
+  listenedSeconds: number
+}
+
+export interface PlayStatsData {
+  version: 1
+  deviceId: string
+  dayStats: PlayStatsDayEntry[]
+  songStats: PlayStatsSongEntry[]
+  updatedAt: number
+}
+
+export interface PlayStatsSummary {
+  totalListenSeconds: number
+  totalPlayStarts: number
+  /** 按日期汇总（跨设备求和），按日期倒序 */
+  days: Array<{ id: string, playStarts: number, listenedSeconds: number }>
+  /** 按歌曲汇总（跨设备求和），按收听时长倒序 */
+  songs: Array<{ id: string, name: string, artist: string, playCount: number, listenedSeconds: number }>
+  today: { playStarts: number, listenedSeconds: number }
+}
+
+const createData = (): PlayStatsData => ({
+  version: 1,
+  deviceId: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+  dayStats: [],
+  songStats: [],
+  updatedAt: 0,
+})
+
+let data: PlayStatsData = createData()
+let initialized = false
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 当前歌曲的进度锚点：用于把「引擎位置」换算成播放时长增量 */
+let lastPosition = 0
+let lastMusicId: string | null = null
+/** 已计过「播放次数」的歌曲：同一首歌重复进入播放信息只算一次 */
+let lastStartMusicId: string | null = null
+
+const todayId = () => {
+  const d = new Date()
+  const m = `${d.getMonth() + 1}`.padStart(2, '0')
+  const day = `${d.getDate()}`.padStart(2, '0')
+  return `${d.getFullYear()}-${m}-${day}`
+}
+
+const scheduleSave = () => {
+  if (saveTimer) return
+  saveTimer = setTimeout(() => {
+    saveTimer = null
+    void flushPlayStats()
+  }, SAVE_DEBOUNCE_MS)
+}
+
+const trim = () => {
+  if (data.dayStats.length > MAX_DAY_ENTRIES) {
+    data.dayStats = [...data.dayStats]
+      .sort((a, b) => (a.id < b.id ? 1 : -1))
+      .slice(0, MAX_DAY_ENTRIES)
+  }
+  if (data.songStats.length > MAX_SONG_ENTRIES) {
+    data.songStats = [...data.songStats]
+      .sort((a, b) => b.listenedSeconds - a.listenedSeconds)
+      .slice(0, MAX_SONG_ENTRIES)
+  }
+}
+
+export const flushPlayStats = async() => {
+  if (!initialized) return
+  data.updatedAt = Date.now()
+  trim()
+  try {
+    await saveData(STORAGE_KEY, data)
+  } catch (err: any) {
+    log.error(`[playStats] 保存失败: ${err?.message ?? err}`)
+  }
+}
+
+export const initPlayStats = async() => {
+  if (initialized) return
+  try {
+    const stored = await getData<PlayStatsData | null>(STORAGE_KEY)
+    if (stored && Array.isArray(stored.dayStats) && Array.isArray(stored.songStats)) {
+      data = {
+        ...createData(),
+        ...stored,
+        version: 1,
+        deviceId: stored.deviceId || createData().deviceId,
+      }
+    }
+  } catch (err: any) {
+    log.error(`[playStats] 读取失败: ${err?.message ?? err}`)
+  }
+  initialized = true
+}
+
+export const getPlayStatsData = (): PlayStatsData => data
+
+const getDayEntry = (dateId: string): PlayStatsDayEntry => {
+  let entry = data.dayStats.find(item => item.id === dateId && item.deviceId === data.deviceId)
+  if (!entry) {
+    entry = { id: dateId, deviceId: data.deviceId, playStarts: 0, listenedSeconds: 0 }
+    data.dayStats.push(entry)
+  }
+  return entry
+}
+
+const getSongEntry = (musicId: string, name: string, artist: string): PlayStatsSongEntry => {
+  let entry = data.songStats.find(item => item.id === musicId && item.deviceId === data.deviceId)
+  if (!entry) {
+    entry = { id: musicId, deviceId: data.deviceId, name, artist, playCount: 0, listenedSeconds: 0 }
+    data.songStats.push(entry)
+  } else {
+    // 歌名/歌手可能被后续元数据补全（例如换源后拿到更准确的信息）
+    if (name) entry.name = name
+    if (artist) entry.artist = artist
+  }
+  return entry
+}
+
+/**
+ * 取当前播放歌曲的「音乐信息」。
+ * playMusicInfo.musicInfo 可能是下载任务（ListItem），其真实信息藏在 metadata 里，
+ * 统计只关心 name/singer/id，所以在这里统一解包一次。
+ */
+const getCurrentMusicInfo = (): LX.Music.MusicInfo | null => {
+  const rawInfo = playerState.playMusicInfo.musicInfo
+  if (!rawInfo) return null
+  return ('progress' in rawInfo ? rawInfo.metadata.musicInfo : rawInfo) ?? null
+}
+
+/** 新歌开始播放时调用（一次播放计一次） */
+export const recordPlayStart = () => {
+  if (!initialized) return
+  const musicInfo = getCurrentMusicInfo()
+  if (!musicInfo) return
+  if (lastStartMusicId === musicInfo.id) return
+  lastStartMusicId = musicInfo.id
+  if (lastMusicId !== musicInfo.id) {
+    lastMusicId = musicInfo.id
+    lastPosition = 0
+  }
+  const day = getDayEntry(todayId())
+  day.playStarts += 1
+  const song = getSongEntry(musicInfo.id, musicInfo.name, musicInfo.singer ?? '')
+  song.playCount += 1
+  scheduleSave()
+}
+
+/**
+ * 播放进度每前进一点就累计时长。
+ * 只在「位置正常前进且增量合理」时累计：seek/切歌产生的跳跃（增量 ≥ 2s 或为负）
+ * 不计入，避免用户拖进度条刷出几十小时。
+ */
+export const recordPlayTime = (position: number) => {
+  if (!initialized) return
+  if (!playerState.isPlay) {
+    lastPosition = position
+    return
+  }
+  const musicInfo = getCurrentMusicInfo()
+  if (!musicInfo) {
+    lastPosition = position
+    return
+  }
+  if (lastMusicId !== musicInfo.id) {
+    lastMusicId = musicInfo.id
+    lastPosition = position
+    return
+  }
+  const delta = position - lastPosition
+  lastPosition = position
+  if (delta <= 0 || delta >= 2) return
+
+  const day = getDayEntry(todayId())
+  day.listenedSeconds += delta
+  const song = getSongEntry(musicInfo.id, musicInfo.name, musicInfo.singer ?? '')
+  song.listenedSeconds += delta
+  scheduleSave()
+}
+
+/** 跨设备汇总后的报告数据 */
+export const getPlayStatsSummary = (): PlayStatsSummary => {
+  const dayMap = new Map<string, { id: string, playStarts: number, listenedSeconds: number }>()
+  for (const item of data.dayStats) {
+    const target = dayMap.get(item.id) ?? { id: item.id, playStarts: 0, listenedSeconds: 0 }
+    target.playStarts += item.playStarts
+    target.listenedSeconds += item.listenedSeconds
+    dayMap.set(item.id, target)
+  }
+  const songMap = new Map<string, { id: string, name: string, artist: string, playCount: number, listenedSeconds: number }>()
+  for (const item of data.songStats) {
+    const target = songMap.get(item.id) ?? {
+      id: item.id,
+      name: item.name,
+      artist: item.artist,
+      playCount: 0,
+      listenedSeconds: 0,
+    }
+    target.playCount += item.playCount
+    target.listenedSeconds += item.listenedSeconds
+    if (!target.name && item.name) target.name = item.name
+    if (!target.artist && item.artist) target.artist = item.artist
+    songMap.set(item.id, target)
+  }
+
+  const days = [...dayMap.values()].sort((a, b) => (a.id < b.id ? 1 : -1))
+  const songs = [...songMap.values()].sort((a, b) => b.listenedSeconds - a.listenedSeconds)
+  const totalListenSeconds = days.reduce((sum, d) => sum + d.listenedSeconds, 0)
+  const totalPlayStarts = days.reduce((sum, d) => sum + d.playStarts, 0)
+  const today = dayMap.get(todayId()) ?? { id: todayId(), playStarts: 0, listenedSeconds: 0 }
+
+  return {
+    totalListenSeconds,
+    totalPlayStarts,
+    days,
+    songs,
+    today: { playStarts: today.playStarts, listenedSeconds: today.listenedSeconds },
+  }
+}
+
+/**
+ * 合并云端统计：同一 (id, deviceId) 取较大值。
+ * 取 max 而不是相加，保证「同一份数据被同步多次」不会重复计数；
+ * 不同设备的数据天然是不同的行，展示时求和即得真实总时长。
+ */
+export const mergePlayStats = (remote: PlayStatsData | null | undefined): boolean => {
+  if (!remote || !Array.isArray(remote.dayStats)) return false
+  let changed = false
+
+  const dayKey = (item: PlayStatsDayEntry) => `${item.id}__${item.deviceId}`
+  const dayMap = new Map(data.dayStats.map(item => [dayKey(item), item]))
+  for (const item of remote.dayStats) {
+    if (!item || typeof item.id !== 'string') continue
+    const key = dayKey(item)
+    const local = dayMap.get(key)
+    if (!local) {
+      const next = {
+        id: item.id,
+        deviceId: item.deviceId || 'unknown',
+        playStarts: Number(item.playStarts) || 0,
+        listenedSeconds: Number(item.listenedSeconds) || 0,
+      }
+      data.dayStats.push(next)
+      dayMap.set(key, next)
+      changed = true
+    } else if ((Number(item.playStarts) || 0) > local.playStarts || (Number(item.listenedSeconds) || 0) > local.listenedSeconds) {
+      local.playStarts = Math.max(local.playStarts, Number(item.playStarts) || 0)
+      local.listenedSeconds = Math.max(local.listenedSeconds, Number(item.listenedSeconds) || 0)
+      changed = true
+    }
+  }
+
+  const songKey = (item: PlayStatsSongEntry) => `${item.id}__${item.deviceId}`
+  const songMap = new Map(data.songStats.map(item => [songKey(item), item]))
+  for (const item of remote.songStats ?? []) {
+    if (!item || typeof item.id !== 'string') continue
+    const key = songKey(item)
+    const local = songMap.get(key)
+    if (!local) {
+      const next = {
+        id: item.id,
+        deviceId: item.deviceId || 'unknown',
+        name: item.name || '',
+        artist: item.artist || '',
+        playCount: Number(item.playCount) || 0,
+        listenedSeconds: Number(item.listenedSeconds) || 0,
+      }
+      data.songStats.push(next)
+      songMap.set(key, next)
+      changed = true
+    } else if ((Number(item.playCount) || 0) > local.playCount || (Number(item.listenedSeconds) || 0) > local.listenedSeconds) {
+      local.playCount = Math.max(local.playCount, Number(item.playCount) || 0)
+      local.listenedSeconds = Math.max(local.listenedSeconds, Number(item.listenedSeconds) || 0)
+      if (item.name) local.name = item.name
+      if (item.artist) local.artist = item.artist
+      changed = true
+    }
+  }
+
+  if (changed) scheduleSave()
+  return changed
+}
+
+/** 导入 KMusic 的 kmusic_play_stats_v1（单设备、无 deviceId） */
+export const importKMusicPlayStats = (raw: any): boolean => {
+  if (!raw || typeof raw !== 'object') return false
+  const dayStats = Array.isArray(raw.dayStats) ? raw.dayStats : []
+  const songStats = Array.isArray(raw.songStats) ? raw.songStats : []
+  if (!dayStats.length && !songStats.length) return false
+
+  const remote: PlayStatsData = {
+    version: 1,
+    deviceId: 'kmusic',
+    dayStats: dayStats
+      .filter((item: any) => item && typeof item.id === 'string')
+      .map((item: any) => ({
+        id: item.id,
+        deviceId: 'kmusic',
+        playStarts: Number(item.playStarts) || 0,
+        listenedSeconds: Number(item.listenedSeconds) || 0,
+      })),
+    songStats: songStats
+      .filter((item: any) => item && typeof item.id === 'string')
+      .map((item: any) => ({
+        id: item.id,
+        deviceId: 'kmusic',
+        name: item.name || '',
+        artist: item.artist || '',
+        playCount: Number(item.playCount) || 0,
+        listenedSeconds: Number(item.listenedSeconds) || 0,
+      })),
+    updatedAt: Date.now(),
+  }
+  return mergePlayStats(remote)
+}

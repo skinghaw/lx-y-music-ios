@@ -1,3 +1,4 @@
+import BackgroundTimer from 'react-native-background-timer'
 import { isInitialized, initial as playerInitial, isEmpty, setPause, setPlay, setResource, setStop, initTrackInfo, getPosition } from '@/plugins/player'
 import {
   setStatusText,
@@ -23,14 +24,14 @@ import {
 import { getMusicUrlInfo, getPicPath, getLyricInfo } from '@/core/music'
 import { requestMsg } from '@/utils/message'
 import { getRandom } from '@/utils/common'
-import { filterList } from './utils'
-import BackgroundTimer from 'react-native-background-timer'
 import { checkIgnoringBatteryOptimization, checkNotificationPermission, debounceBackgroundTimer } from '@/utils/tools'
 import { LIST_IDS } from '@/config/constant'
+import { isToggleStrategy } from '@/config/playStrategy'
 import { addListMusics, removeListMusics } from '@/core/list'
 import { addDislikeInfo } from '@/core/dislikeList'
-import { markTimeoutExitInteraction } from './timeoutExit'
 import { getUnifiedPlaybackState } from '@/plugins/player/engine'
+import { markTimeoutExitInteraction } from './timeoutExit'
+import { filterList } from './utils'
 
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
 
@@ -145,6 +146,10 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   addLoadTimeout()
 
   // const type = getPlayType(settingState.setting['player.isPlayHighQuality'], musicInfo)
+  // 换源开关由「播放策略」决定：只有 toggleSource / togglePlatform 允许在取地址失败后
+  // 换到其它音源；lowerQuality / playNext 必须关掉，否则用户选择的策略形同虚设
+  // （上游把这个参数写死为 true，等于强制换源）。
+  const allowToggleSource = isToggleStrategy(settingState.setting['player.playStrategy'])
   let toggleMusicInfo = ('progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo).meta.toggleMusicInfo
 
   return (toggleMusicInfo ? getMusicUrlInfo({
@@ -157,6 +162,7 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
       musicInfo,
       isRefresh,
       quality,
+      allowToggleSource,
       onToggleSource(_mInfo) {
         if (diffCurrentMusicInfo(musicInfo)) return
         setStatusText(global.i18n.t('toggle_source_try'))

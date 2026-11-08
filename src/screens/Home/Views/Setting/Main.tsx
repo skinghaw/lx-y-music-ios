@@ -11,6 +11,7 @@ import Other from './settings/Other'
 import About from './settings/About'
 import ThemeScreen from './settings/ThemeScreen'
 import PlatformScreen from './settings/PlatformScreen'
+import Stats from './settings/Stats'
 
 export const SETTING_SCREENS = [
   'basic',
@@ -22,6 +23,7 @@ export const SETTING_SCREENS = [
   'download',
   'sync',
   'backup',
+  'stats',
   'other',
   'about',
 ] as const
@@ -37,6 +39,7 @@ export const SETTING_COMPONENTS: Record<SettingScreenIds, ComponentType> = {
   download: Download,
   sync: Sync,
   backup: Backup,
+  stats: Stats,
   other: Other,
   about: About,
   basic: Basic,

@@ -15,6 +15,7 @@ import { removeData } from '@/plugins/storage'
 import { apis } from '@/utils/musicSdk/api-source'
 import { log } from '@/utils/log'
 import { state as userApiState } from '@/store/userApi'
+import { sortOtherSourceByStrategy } from './toggleOrder'
 
 const isEnableUserApiLog = () => global.lx.isEnableUserApiLog
 
@@ -804,8 +805,10 @@ export const handleGetOnlineMusicUrl = async({
       userApiLog.info('[在线播放] 尝试切换到其他音源...')
       onToggleSource()
 
-      return getOtherSource(musicInfo).then(async(otherSource) => {
-        userApiLog.info(`[在线播放] 搜索到 ${otherSource.length} 个其他音源`)
+      return getOtherSource(musicInfo).then(async(_otherSource) => {
+        // 按用户设置的「参与音源顺序 / 平台优先级」重排候选（上游顺序不可控）
+        const otherSource = sortOtherSourceByStrategy(_otherSource)
+        userApiLog.info(`[在线播放] 搜索到 ${otherSource.length} 个其他音源（已按策略排序）`)
         if (otherSource.length > 0) {
           userApiLog.info('[在线播放] 搜索到的音源列表:')
           otherSource.forEach((item, index) => {

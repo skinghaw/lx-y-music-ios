@@ -1,10 +1,6 @@
 import TrackPlayer from 'react-native-track-player'
 import { Platform } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
-import { updateMetaData } from './playList'
-import { initUnifiedPlayerEngine, onUnifiedPlayerEvent } from './engine'
-import { getNativeFlacTrackId, setNativeFlacRate, setNativeFlacVolume } from './nativeFlac'
-import { getPositionStamped, elapsedSnapshotFields, isEmpty, setStop } from './utils'
 import { exitApp } from '@/core/common'
 import { isGettingUrlIdGateActive, playNext, setMusicUrl } from '@/core/player/player'
 import { getNextTryQuality, getLastTryQuality, removeMusicUrl } from '@/core/music/utils'
@@ -14,6 +10,10 @@ import settingState from '@/store/setting/state'
 import { pauseNowPlaying, playNowPlaying, reportNowPlayingBridgeFailure } from '@/utils/nativeModules/nowPlaying'
 import { startPreload, stopPreload } from '@/core/player/preload'
 import { savePlayInfo } from '@/utils/data'
+import { getPositionStamped, elapsedSnapshotFields, isEmpty, setStop } from './utils'
+import { getNativeFlacTrackId, setNativeFlacRate, setNativeFlacVolume } from './nativeFlac'
+import { initUnifiedPlayerEngine, onUnifiedPlayerEvent } from './engine'
+import { updateMetaData } from './playList'
 
 let isInitialized = false
 
@@ -94,9 +94,14 @@ export const initUnifiedPlayerController = () => {
     if (global.lx.isPlayedStop) return
     if (!isEmpty()) void setStop()
 
-    // 【对齐上游 usePlayEvent.handleError】失败策略：① 音质逐级降级重试 →
-    // ② 同 URL 刷新 ×2 → ③ 失败终态（错误状态 + 延迟自动跳下一首）
-    if (playerState.playMusicInfo.musicInfo) {
+    // 【失败策略】由设置 → 播放设置里的「播放失败策略」决定（默认自动切换音源）：
+    //   playNext       → 直接进入终态（交给下面的自动跳过）
+    //   lowerQuality   → 只降音质重试，不刷新 URL、不换源
+    //   toggleSource   → 降音质 → 刷新 URL ×2（换源在取地址层完成，见 core/player/player.ts
+    //                    的 allowToggleSource 与 core/music/toggleOrder.ts 的候选排序）
+    //   togglePlatform → 同上，但候选按「平台优先级」排序
+    const strategy = settingState.setting['player.playStrategy'] as string
+    if (strategy !== 'playNext' && playerState.playMusicInfo.musicInfo) {
       const currentMusicInfo = playerState.playMusicInfo.musicInfo
       // ① 高音质 URL 可能返回无法解码的加密内容，逐级降低音质重试（在线、非本地）
       if ('source' in currentMusicInfo && currentMusicInfo.source != 'local') {
@@ -114,8 +119,9 @@ export const initUnifiedPlayerController = () => {
           return
         }
       }
-      // ② 若音频 URL 无效则尝试刷新 2 次 URL
-      if (retryNum < 2) {
+      // ② 若音频 URL 无效则尝试刷新 2 次 URL（lowerQuality 策略下跳过这一步，
+      //    用户要的就是「只降音质，不反复刷同一个失效地址」）
+      if (strategy !== 'lowerQuality' && retryNum < 2) {
         retryNum++
         setMusicUrl(currentMusicInfo, true)
         setStatusText(global.i18n.t('player__refresh_url'))

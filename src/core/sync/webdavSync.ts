@@ -1,12 +1,10 @@
 import * as webdav from '@/utils/webdav'
 import { overwriteListFull } from '@/core/list'
-import { filterSensitiveSettingsForSync, getAllDataForSync } from './syncHelpers'
 import { confirmDialog, toast } from '@/utils/tools'
 import { updateSetting } from '@/core/common'
 import settingState from '@/store/setting/state'
 import { webDAVLog } from '@/core/webdavMusic/logger'
 import { debounce } from '@/utils/common'
-import { getOperationQueue, clearOperationQueue, loadOperationQueue } from './opQueue'
 import { applyListOperation } from '@/utils/listManage'
 import { overwriteUserApis } from '@/core/userApi.ts'
 import { getPlayHistory, savePlayHistory } from '@/utils/data'
@@ -16,6 +14,9 @@ import {
   saveDownloadTasks,
 } from '@/utils/data/download'
 import downloadState from '@/store/download/state'
+import { flushPlayStats, getPlayStatsData, mergePlayStats } from '@/core/playStats'
+import { getOperationQueue, clearOperationQueue, loadOperationQueue } from './opQueue'
+import { filterSensitiveSettingsForSync, getAllDataForSync } from './syncHelpers'
 
 let listsChanged = false
 let isSyncing = false
@@ -67,6 +68,43 @@ function getRemoteUserApisFilePath(): string {
   const path = settingState.setting['sync.webdav.path'] || '/LX_Music/'
   const cleanPath = '/' + path.replace(/^\/|\/$/g, '')
   return `${cleanPath}/user_apis.json`
+}
+
+function getRemotePlayStatsFilePath(): string {
+  const path = settingState.setting['sync.webdav.path'] || '/LX_Music/'
+  const cleanPath = '/' + path.replace(/^\/|\/$/g, '')
+  return `${cleanPath}/play_stats.json`
+}
+
+/**
+ * 听歌统计同步。
+ *
+ * 合并规则见 core/playStats.ts：按 (日期/歌曲, deviceId) 取最大值，展示时跨设备求和，
+ * 所以多设备来回同步不会重复计数。
+ */
+async function syncPlayStats() {
+  const path = getRemotePlayStatsFilePath()
+  let remoteData: any = null
+  let remoteContent: string | null = null
+  try {
+    remoteContent = await webdav.downloadFile(path)
+    if (remoteContent) remoteData = JSON.parse(remoteContent)?.data ?? null
+  } catch (error: any) {
+    webDAVLog.warn(`[Stats Sync] 读取云端统计失败: ${error?.message ?? error}`)
+  }
+
+  const localBefore = getPlayStatsData().updatedAt
+  const changed = mergePlayStats(remoteData)
+  const remoteUpdatedAt = Number(remoteData?.updatedAt) || 0
+  if (!changed && remoteContent && localBefore <= remoteUpdatedAt) return
+
+  await flushPlayStats()
+  await webdav.uploadFile(path, JSON.stringify({
+    version: '1',
+    lastModified: Date.now(),
+    data: getPlayStatsData(),
+  }))
+  webDAVLog.info(`[Stats Sync] 统计已同步（本地合并${changed ? '有' : '无'}变化）`)
 }
 
 async function uploadUserApis(path: string): Promise<number> {
@@ -386,6 +424,13 @@ export async function triggerWebDAVSync(isManual = false) {
   if (isManual) toast('开始同步歌单...')
 
   const remoteListsPath = getRemoteListsFilePath()
+
+  // 听歌统计与歌单互相独立：统计同步失败不应阻断歌单同步
+  try {
+    await syncPlayStats()
+  } catch (error: any) {
+    webDAVLog.warn(`[Stats Sync] 同步失败: ${error?.message ?? error}`)
+  }
 
   try {
     const remoteListsContent = await webdav.downloadFile(remoteListsPath)
