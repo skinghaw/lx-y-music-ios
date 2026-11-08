@@ -4,10 +4,10 @@ import { View } from 'react-native'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
-import ActiveListName, { type ActiveListNameType } from './ActiveListName'
 import Text from '@/components/common/Text'
 import PageBackButton from '@/components/common/PageBackButton'
 import { designSpacing } from '@/theme/DesignTokens'
+import ActiveListName, { type ActiveListNameType } from './ActiveListName'
 
 export interface HeaderBarType {
   setBound: (source: LX.OnlineSource, id: string, name: string) => void
@@ -15,11 +15,13 @@ export interface HeaderBarType {
 
 interface HeaderBarProps {
   onBack: () => void
+  /** 点击当前榜单名 → 打开「切换榜单」面板 */
+  onSwitchBoard?: () => void
 }
 
 // 页头：接管「排行榜」大标题（Home 共享页头已对 nav_top 隐藏），
-// 当前榜单名以黑色字体与大标题同行展示。
-export default forwardRef<HeaderBarType, HeaderBarProps>(({ onBack }, ref) => {
+// 当前榜单名以黑色字体与大标题同行展示，点击可切换榜单。
+export default forwardRef<HeaderBarType, HeaderBarProps>(({ onBack, onSwitchBoard }, ref) => {
   const activeListNameRef = useRef<ActiveListNameType>(null)
   const theme = useTheme()
   const t = useI18n()
@@ -38,7 +40,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ onBack }, ref) => {
     <View style={styles.titleRow}>
       <PageBackButton onPress={onBack} />
       <Text style={styles.title} size={34} color={theme['c-font']}>{t('nav_top')}</Text>
-      <ActiveListName ref={activeListNameRef} />
+      <ActiveListName ref={activeListNameRef} onPress={onSwitchBoard} />
     </View>
   )
 })

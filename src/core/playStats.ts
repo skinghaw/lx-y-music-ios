@@ -241,8 +241,44 @@ export const recordPlayTime = (position: number, maxStepSeconds = 3) => {
   scheduleSave()
 }
 
-/** 跨设备汇总后的报告数据 */
-export const getPlayStatsSummary = (rangePrefix?: string | null): PlayStatsSummary => {
+/**
+ * 直接累加「已确认在播放」的秒数（不做位置校验）。
+ *
+ * 专供后台/锁屏的墙钟记账（见 `core/playStatsClock.ts`）：
+ * 进入后台时开锚点、暂停/切歌/回前台时结算，中间这段时间播放器一直在播，
+ * 不存在 seek，所以不需要位置交叉校验。反过来，后台期间 `nowPlayTime` 根本
+ * 不刷新，用位置增量去算只会得到 0（这就是旧实现要靠每 3 秒唤醒 JS 取一次
+ * 位置的原因）。
+ */
+export const addListenedSeconds = (seconds: number) => {
+  if (!initialized || !(seconds > 0)) return
+  const musicInfo = getCurrentMusicInfo()
+  if (!musicInfo) return
+  // 与 recordPlayTime 共用同一套锚点：切歌后第一次前台回调不会因为 lastMusicId
+  // 不匹配而白丢一拍
+  lastMusicId = musicInfo.id
+  const day = getDayEntry(todayId())
+  day.listenedSeconds += seconds
+  const song = getSongEntry(musicInfo.id, musicInfo.name, musicInfo.singer ?? '')
+  song.listenedSeconds += seconds
+  scheduleSave()
+}
+
+/**
+ * 重置位置基线。
+ *
+ * 后台墙钟结算后必须调用：`lastPosition` / `lastTickAt` 还停在进后台之前的值，
+ * 直接回前台会让下一次 recordPlayTime 看到「位置猛增 + 真实经过时间也很大」，
+ * 把整段后台时长当成一次 seek 丢掉（或反过来重复累加）。
+ */
+export const resetPlayTimeBaseline = (position: number) => {
+  lastPosition = position
+  lastTickAt = Date.now()
+  const musicInfo = getCurrentMusicInfo()
+  if (musicInfo) lastMusicId = musicInfo.id
+}
+
+/** 跨设备汇总后的报告数据 */export const getPlayStatsSummary = (rangePrefix?: string | null): PlayStatsSummary => {
   // 月度 / 年度视图按日期前缀过滤（'2026-11' 或 '2026'）。
   // 歌曲榜没有日期维度（累计值），始终是全部时间，UI 上会注明。
   const daySource = rangePrefix

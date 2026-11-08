@@ -27,7 +27,8 @@ import {
   updateScrobblePlayTime,
   updateScrobbleTotalTime,
 } from '@/core/player/scrobble'
-import { recordPlayStart, recordPlayTime } from '@/core/playStats'
+import { recordPlayStart, recordPlayTime, resetPlayTimeBaseline, flushPlayStats } from '@/core/playStats'
+import { startBackgroundAccrual, stopBackgroundAccrual, commitBackgroundAccrual } from '@/core/playStatsClock'
 import { openSeekCacheWindow } from '@/core/cachePolicy'
 
 // 对齐上游 usePlaybackPersistence 的保存语义：始终持久化播放位置，
@@ -47,40 +48,29 @@ export default () => {
 
   // 普通 JS 定时器句柄（ReturnType 兼顾 RN/Node 的 number 与 Timeout 两种类型）
   let updateTimeout: ReturnType<typeof setInterval> | null = null
-  // 后台/锁屏统计定时器：普通 setInterval 在后台会被系统冻结，而听歌时长必须在
-  // 锁屏后继续累计。用 BackgroundTimer 每 3s 只做「取位置 + recordPlayTime」，
-  // 不做 UI / 歌词 / 进度落盘，开销远小于前台 1s 慢校准。
-  let backgroundStatsTimer: ReturnType<typeof BackgroundTimer.setInterval> | null = null
-  let backgroundStatsBusy = false
-  // 后台统计已经计过播放次数的歌曲 id：只在后台切歌时补一次 recordPlayStart，
-  // 不能每个 tick 都调（同曲超过 60s 会被 recordPlayStart 当成单曲循环再计一次）。
-  let backgroundStatsMusicId: string | null = null
-  const stopBackgroundStats = () => {
-    if (backgroundStatsTimer == null) return
-    BackgroundTimer.clearInterval(backgroundStatsTimer)
-    backgroundStatsTimer = null
+  // 后台统计的**兜底落盘**定时器。
+  //
+  // 听歌时长本身不再靠按秒轮询：进后台时记一个墙钟锚点，暂停/切歌/回前台时
+  // 按 `Date.now()` 差值一次性结算（见 core/playStatsClock）。这颗定时器只剩
+  // 一个职责——万一 App 在后台被系统杀掉，让「已播但还没落盘」的那一段最多
+  // 只丢 3 分钟。因此间隔从 3 秒放宽到 3 分钟：后台 JS 唤醒次数降到原来的
+  // 1/60，而统计精度完全不受影响（结算永远按真实墙钟算）。
+  let backgroundFlushTimer: ReturnType<typeof BackgroundTimer.setInterval> | null = null
+  const BACKGROUND_FLUSH_INTERVAL = 3 * 60 * 1000
+  const stopBackgroundFlush = () => {
+    if (backgroundFlushTimer == null) return
+    BackgroundTimer.clearInterval(backgroundFlushTimer)
+    backgroundFlushTimer = null
   }
-  const startBackgroundStats = () => {
-    if (backgroundStatsTimer != null) return
-    backgroundStatsMusicId = playerState.musicInfo.id
-    backgroundStatsTimer = BackgroundTimer.setInterval(() => {
-      if (backgroundStatsBusy || AppState.currentState === 'active') return
+  const startBackgroundFlush = () => {
+    if (backgroundFlushTimer != null) return
+    backgroundFlushTimer = BackgroundTimer.setInterval(() => {
+      if (AppState.currentState === 'active') return
       if (!playerState.isPlay || !playerState.musicInfo.id) return
-      backgroundStatsBusy = true
-      void getPosition()
-        .then((position) => {
-          if (AppState.currentState === 'active') return
-          // 只在后台切歌时补计一次播放；同一首歌不在每个 tick 重复调 recordPlayStart。
-          const musicId = playerState.musicInfo.id
-          if (musicId && musicId !== backgroundStatsMusicId) {
-            backgroundStatsMusicId = musicId
-            recordPlayStart()
-          }
-          recordPlayTime(position)
-        })
-        .catch(() => {})
-        .finally(() => { backgroundStatsBusy = false })
-    }, 3000)
+      // 纯算术结算 + 落盘，不跨桥取位置、不碰 UI/歌词
+      commitBackgroundAccrual(true)
+      void flushPlayStats()
+    }, BACKGROUND_FLUSH_INTERVAL)
   }
 
   // App 前台（可见）状态：退后台=不可见，用于停掉只在有 UI 时才需要的轮询
@@ -643,6 +633,8 @@ export default () => {
     // handleSetTaskBarState(playProgress.progress, prevProgressStatus)
     audioClock.setPlaying(true)
     startUpdateTimeout()
+    // 后台自动续播（放完一首接下一首）：重新开一段墙钟记账
+    if (!isAppForeground) startBackgroundAccrual()
 
     // 行级歌词重锚由 core/lyric 的 app_event.play 订阅完成（ticker 从引擎绝对时间
     // 重新出发）；时钟/原生时钟/基线的即时重锚由引擎状态事件订阅（syncFromEngine）
@@ -654,6 +646,8 @@ export default () => {
     // prevProgressStatus = 'paused'
     // handleSetTaskBarState(playProgress.progress, prevProgressStatus)
     // clearBufferTimeout()
+    // 暂停（含锁屏 / 拔耳机）先结算后台记账，避免把暂停之后的时间也算成在听
+    stopBackgroundAccrual()
     audioClock.setPlaying(false)
     clearUpdateTimeout()
     clearSyncRetry()
@@ -664,6 +658,9 @@ export default () => {
   }
 
   const handleStop = () => {
+    // 停播 / 切歌：结算后台那段墙钟记账（正常路径已由 handleSetPlayInfo → handlePause
+    // 结算过，这里兜住「只收到 stop 没收到 pause」的引擎差异，重复结算返回 0）
+    stopBackgroundAccrual()
     clearUpdateTimeout()
     seekTargetPosition = null
     seekHoldUntil = 0
@@ -777,13 +774,17 @@ export default () => {
   const handleAppForegroundChanged = (isForeground: boolean) => {
     isAppForeground = isForeground
     if (isForeground) {
-      stopBackgroundStats()
+      stopBackgroundFlush()
+      // 回前台先把后台那一段墙钟结算掉（这是后台时长的主路径），再取真实位置重设基线
+      const accrued = stopBackgroundAccrual()
       if (playerState.isPlay && playerState.musicInfo.id) {
-        // 后台统计定时器若被系统节流/挂起，回前台时用真实位置补一次大跨度累计；
-        // recordPlayTime 内部仍会用「真实经过时间」和「位置增量」交叉校验，
-        // 暂停 / seek 不会被误计。
         void getPosition()
-          .then((position) => { recordPlayTime(position, 3600) })
+          .then((position) => {
+            // 兜底：退后台时还没开始播（记账没启动），用位置大跨度补一次；
+            // recordPlayTime 内部仍会用「真实经过时间」和「位置增量」交叉校验。
+            if (accrued <= 0) recordPlayTime(position, 3600)
+            resetPlayTimeBaseline(position)
+          })
           .catch(() => {})
         startUpdateTimeout()
         // 退后台期间系统节流定时器：歌词引擎内部 ticker 的锚点已过期，行级高亮与
@@ -806,8 +807,10 @@ export default () => {
         index: playerState.playInfo.playIndex,
       })
     }
-    // 锁屏 / 后台继续统计听歌时长（前台 1s 慢校准已被 clearUpdateTimeout 停掉）
-    startBackgroundStats()
+    // 锁屏 / 后台继续统计听歌时长：开一段墙钟记账（前台 1s 慢校准已被 clearUpdateTimeout
+    // 停掉），并挂一颗 3 分钟一次的兜底落盘，防止后台进程被杀时丢太多。
+    if (playerState.isPlay && playerState.musicInfo.id) startBackgroundAccrual()
+    startBackgroundFlush()
   }
 
   // 前台门（2026-10-03 耗电盘点）：退后台（含锁屏）→ 停掉 1s 慢校准表 + 进度落盘一次；

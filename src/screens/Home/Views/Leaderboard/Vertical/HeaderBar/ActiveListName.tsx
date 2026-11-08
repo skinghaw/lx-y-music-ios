@@ -1,18 +1,24 @@
 import { forwardRef, useImperativeHandle, useState } from 'react'
-import { View } from 'react-native'
+import { TouchableOpacity, View } from 'react-native'
 
 import { useTheme } from '@/store/theme/hook'
 import { createStyle } from '@/utils/tools'
 import Text from '@/components/common/Text'
+import { Icon } from '@/components/common/Icon'
 import { designSpacing } from '@/theme/DesignTokens'
 
 export interface ActiveListNameType {
   setBound: (id: string, name: string) => void
 }
 
-// 当前榜单名展示。原「点击打开侧边栏抽屉」交互已随抽屉一并移除，
-// 榜单切换入口统一收敛到推荐页的排行榜区块。
-export default forwardRef<ActiveListNameType>((_props, ref) => {
+interface ActiveListNameProps {
+  /** 点击当前榜单名 → 弹出「切换榜单」面板 */
+  onPress?: () => void
+}
+
+// 当前榜单名展示。点击（名字或右侧箭头）打开切换榜单面板，
+// 不再需要退回推荐页去点卡片换榜。
+export default forwardRef<ActiveListNameType, ActiveListNameProps>(({ onPress }, ref) => {
   const theme = useTheme()
   const [currentListName, setCurrentListName] = useState('')
 
@@ -27,11 +33,25 @@ export default forwardRef<ActiveListNameType>((_props, ref) => {
   )
 
   return (
-    <View style={styles.currentList}>
+    <TouchableOpacity
+      style={styles.currentList}
+      onPress={onPress}
+      disabled={!onPress}
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      accessibilityRole="button"
+    >
       <Text numberOfLines={1} style={styles.currentListText} color={theme['c-font']}>
         {currentListName}
       </Text>
-    </View>
+      {onPress
+        ? (
+          <View style={styles.chevron}>
+            {/* 图标集里没有 chevron-down，用 chevron-right 旋转 90° 表示「可展开」 */}
+            <Icon name="chevron-right" size={14} color={theme['c-font-label']} style={styles.chevronIcon} />
+          </View>
+          )
+        : null}
+    </TouchableOpacity>
   )
 })
 
@@ -47,5 +67,13 @@ const styles = createStyle({
   currentListText: {
     flexShrink: 1,
     fontWeight: '600',
+  },
+  chevron: {
+    marginLeft: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chevronIcon: {
+    transform: [{ rotate: '90deg' }],
   },
 })
