@@ -3,14 +3,12 @@
  */
 
 import { memo, useEffect, useState, useCallback, useRef } from 'react'
-import { View, FlatList, RefreshControl, BackHandler, StyleSheet, Keyboard, TouchableOpacity } from 'react-native'
-import ListItem from './ListItem'
+import { View, FlatList, RefreshControl, BackHandler, StyleSheet, Keyboard } from 'react-native'
 import txUserApi from '@/utils/musicSdk/tx/user'
 import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
 import { toast, confirmDialog } from '@/utils/tools'
-import SonglistDetail from '../../../SonglistDetail'
 import commonState from '@/store/common/state'
 import Menu, { type MenuType, type Position } from '@/components/common/Menu'
 import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
@@ -19,9 +17,12 @@ import { useHorizontalMode } from '@/utils/hooks'
 import { designSpacing } from '@/theme/DesignTokens'
 import PageTopInset from '@/components/common/PageTopInset'
 import PageBackButton from '@/components/common/PageBackButton'
+import SegmentedTabs from '@/components/common/SegmentedTabs'
 import { useBottomOverlayInset } from '@/store/common/hook'
 import { getPlaylistIndex } from '@/core/playlistIndex'
 import { setNavActiveId } from '@/core/common'
+import SonglistDetail from '../../../SonglistDetail'
+import ListItem from './ListItem'
 
 interface PlaylistInfo {
   id: string
@@ -200,24 +201,6 @@ export default memo(() => {
     }
   }, [newPlaylistName, fetchPlaylists])
 
-  const renderTab = useCallback((tab: TabType, label: string) => {
-    const isActive = activeTab === tab
-    return (
-      <TouchableOpacity
-        key={tab}
-        style={styles.tabItem}
-        onPress={() => { setActiveTab(tab) }}
-      >
-        <Text
-          style={[styles.tabText, { borderBottomColor: isActive ? theme['c-primary-font-active'] : 'transparent' }]}
-          color={theme['c-font']}
-        >
-          {label}
-        </Text>
-      </TouchableOpacity>
-    )
-  }, [activeTab, theme])
-
   // 稳定 renderItem：依赖项均为稳定引用或低频变化值（numColumns 仅在横竖屏切换时变）。
   const renderItem = useCallback(({ item }: { item: PlaylistInfo }) => (
     <View style={numColumns > 1 ? styles.itemWrapper : undefined}>
@@ -244,10 +227,16 @@ export default memo(() => {
                   {t('nav_tx_playlist')}
                 </Text>
               </View>
-              <View style={styles.tabBarRow}>
-                {renderTab('created', `自建歌单 (${createdPlaylists.length})`)}
-                {renderTab('collected', `收藏歌单 (${collectedPlaylists.length})`)}
-              </View>
+              <SegmentedTabs
+                fill
+                style={styles.tabBarRow}
+                value={activeTab}
+                onChange={setActiveTab}
+                items={[
+                  { key: 'created', label: `自建歌单 (${createdPlaylists.length})` },
+                  { key: 'collected', label: `收藏歌单 (${collectedPlaylists.length})` },
+                ]}
+              />
             </>
           }
           contentContainerStyle={{ paddingBottom: bottomInset, paddingRight: 0 }}
@@ -315,11 +304,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     // 与歌单卡片的 marginHorizontal(md=16) 对齐，标题与列表左右缩进一致
     paddingHorizontal: designSpacing.md,
+    // 稍微下移：大标题贴着安全区边缘时，即使不裁切也显得压顶
+    paddingTop: 4,
     marginBottom: designSpacing.xs,
   },
   titleText: {
     fontWeight: '800',
-    lineHeight: 36,
+    // 不写死 lineHeight：字号走 setSpText 会按屏宽放大（iPhone 15 Pro Max 上 30 号字
+    // 实际接近 34pt，自然行高约 41pt），写死 36 会把字形上缘裁掉——「QQ 歌单」的 Q
+    // 圆弧被削平就是这个原因。交给系统按字体度量算行高。
     marginLeft: designSpacing.sm,
   },
   tabBarRow: {

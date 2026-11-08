@@ -54,7 +54,7 @@ const styles = createStyle({
   },
   title: {
     fontWeight: '800',
-    lineHeight: 36,
+    // 同平台歌单页：不写死 lineHeight，避免放大后的字形上缘被裁
     marginLeft: designSpacing.sm,
   },
 })

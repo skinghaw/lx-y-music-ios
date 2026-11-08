@@ -1,21 +1,23 @@
 import { memo, useRef, useState, useCallback, useEffect } from 'react'
 import { TouchableOpacity, View, BackHandler, StyleSheet } from 'react-native'
-import Text from '@/components/common/Text'
-import { createStyle } from '@/utils/tools'
-import { useTheme } from '@/store/theme/hook'
-import { useI18n } from '@/lang'
-import { designSpacing } from '@/theme/DesignTokens'
 import PagerView, { type PagerViewOnPageSelectedEvent } from 'react-native-pager-view'
-import RecPlaylists from './RecPlaylists'
-import RecSongs from './RecSongs'
-import StylizedModal, { type StylizedSelection, loadStylizedSelection } from './StylizedModal'
+import { designSpacing } from '@/theme/DesignTokens'
+import { useI18n } from '@/lang'
+import { useTheme } from '@/store/theme/hook'
+import { createStyle } from '@/utils/tools'
+import Text from '@/components/common/Text'
 import { BorderWidths } from '@/theme'
-import SonglistDetail from '../../../SonglistDetail'
 import { type ListInfoItem } from '@/store/songlist/state'
 import commonState from '@/store/common/state'
 import { setNavActiveId } from '@/core/common'
 import PageTopInset from '@/components/common/PageTopInset'
+import PageBackButton from '@/components/common/PageBackButton'
+import SegmentedTabs from '@/components/common/SegmentedTabs'
 import SwipeBackArea from '@/components/common/SwipeBackArea'
+import SonglistDetail from '../../../SonglistDetail'
+import StylizedModal, { type StylizedSelection, loadStylizedSelection } from './StylizedModal'
+import RecPlaylists from './RecPlaylists'
+import RecSongs from './RecSongs'
 
 const Tabs = ({
   activeTab,
@@ -33,54 +35,47 @@ const Tabs = ({
   const theme = useTheme()
   return (
     // 标题移到大标题下方独占一行（见 pageHeader 的 titleBlock），四个按钮并到同一行：
-    // 推荐歌曲 / 推荐歌单 是主 tab（下划线选区），默认推荐 / 风格化推荐 是「推荐歌曲」下的子模式
-    // （切到「推荐歌单」时没有风格化概念，故只在 songs 下显示）。
-    // flexWrap：字号被调大或窄屏（375pt）放不下时自动换行，不至于把最后一个按钮裁掉。
-    <View style={styles.tabsRow}>
-      <TouchableOpacity style={styles.tab} onPress={() => { onTabChange('songs') }}>
-        <Text
-          style={[styles.tabText, { borderBottomColor: activeTab === 'songs' ? theme['c-primary-font-active'] : 'transparent' }]}
-          color={theme['c-font']}
-        >
-          推荐歌曲
-        </Text>
-      </TouchableOpacity>
-      <TouchableOpacity style={styles.tab} onPress={() => { onTabChange('playlists') }}>
-        <Text
-          style={[styles.tabText, { borderBottomColor: activeTab === 'playlists' ? theme['c-primary-font-active'] : 'transparent' }]}
-          color={theme['c-font']}
-        >
-          推荐歌单
-        </Text>
-      </TouchableOpacity>
-      {activeTab === 'songs' ? (
-        <>
-          <TouchableOpacity
-            onPress={() => { setIsStylized(false) }}
-            style={[
-              styles.subTab,
-              !isStylized ? { borderColor: theme['c-primary-font'] } : { borderColor: 'transparent' },
-            ]}
-          >
-            <Text color={!isStylized ? theme['c-primary-font'] : theme['c-font']} size={13}>默认推荐</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => {
-              if (!isStylized) setIsStylized(true)
-              else onOpenModal()
-            }}
-            style={[
-              styles.subTab,
-              isStylized ? { borderColor: theme['c-primary-font'] } : { borderColor: 'transparent' },
-            ]}
-          >
-            <Text color={isStylized ? theme['c-primary-font'] : theme['c-font']} size={13}>
-              {isStylized ? '风格化推荐 ▾' : '风格化推荐'}
-            </Text>
-          </TouchableOpacity>
-        </>
-      ) : null}
-    </View>
+    // 推荐歌曲 / 推荐歌单 是主 tab（下划线选区，走通用 SegmentedTabs），
+    // 默认推荐 / 风格化推荐 是「推荐歌曲」下的子模式（作为 children 并排渲染）。
+    <SegmentedTabs
+      style={styles.tabsRow}
+      items={[
+        { key: 'songs', label: '推荐歌曲' },
+        { key: 'playlists', label: '推荐歌单' },
+      ]}
+      value={activeTab}
+      onChange={onTabChange}
+    >
+      {activeTab === 'songs'
+        ? (
+          <>
+            <TouchableOpacity
+              onPress={() => { setIsStylized(false) }}
+              style={[
+                styles.subTab,
+                !isStylized ? { borderColor: theme['c-primary-font'] } : { borderColor: 'transparent' },
+              ]}
+            >
+              <Text color={!isStylized ? theme['c-primary-font'] : theme['c-font']} size={13}>默认推荐</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => {
+                if (!isStylized) setIsStylized(true)
+                else onOpenModal()
+              }}
+              style={[
+                styles.subTab,
+                isStylized ? { borderColor: theme['c-primary-font'] } : { borderColor: 'transparent' },
+              ]}
+            >
+              <Text color={isStylized ? theme['c-primary-font'] : theme['c-font']} size={13}>
+                {isStylized ? '风格化推荐 ▾' : '风格化推荐'}
+              </Text>
+            </TouchableOpacity>
+          </>
+          )
+        : null}
+    </SegmentedTabs>
   )
 }
 
@@ -134,6 +129,7 @@ export default memo(() => {
       <View style={styles.titleBlock}>
         {/* 与「推荐」页大标题同一条水平线：同字号/字重，标题行与推荐页 header 行等高、垂直居中 */}
         <View style={styles.titleRow}>
+          <PageBackButton onPress={handleBackToDiscovery} />
           <Text style={styles.titleText} size={34} color={theme['c-font']}>
             {t('nav_daily_rec')}
           </Text>
@@ -220,27 +216,19 @@ const styles = createStyle({
   // 标题垂直居中后，两页大标题才落在同一条水平线上
   titleRow: {
     minHeight: 42,
-    justifyContent: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   titleText: {
     fontWeight: '800',
+    marginLeft: designSpacing.sm,
     // 不写死 lineHeight：行高小于字高会把字形往上顶（更贴状态栏）、字号放大时还会裁掉笔画，
     // 与「推荐」页大标题一致，交给系统按字体度量计算
   },
   // 四个按钮同一行；窄屏 / 放大字号放不下时自动换行，避免最后一个按钮被裁掉
+  // 只保留布局偏移：横向排布与下划线样式统一由 SegmentedTabs 负责
   tabsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
     marginTop: 4,
-  },
-  tab: {
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-  },
-  tabText: {
-    paddingBottom: 5,
-    borderBottomWidth: BorderWidths.normal3,
   },
   // 子模式按钮（默认推荐 / 风格化推荐）：与主 tab 间隔 6，描边 chip 样式
   subTab: {

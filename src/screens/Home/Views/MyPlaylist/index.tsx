@@ -1,6 +1,5 @@
 import { memo, useEffect, useState, useCallback, useRef } from 'react'
 import { View, FlatList, RefreshControl, BackHandler, StyleSheet, Keyboard } from 'react-native'
-import ListItem from './ListItem'
 import wyApi from '@/utils/musicSdk/wy/user'
 import wyDailyRecApi from '@/utils/musicSdk/wy/dailyRec'
 import wyMusicDetailApi from '@/utils/musicSdk/wy/musicDetail'
@@ -20,12 +19,13 @@ import { useSettingValue } from '@/store/setting/hook'
 import { toast, confirmDialog } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
-import SonglistDetail from '../../../SonglistDetail'
 import { type ListInfoItem } from '@/store/songlist/state'
 import commonState from '@/store/common/state'
 import { setWySubscribedPlaylists, removeWySubscribedPlaylist } from '@/store/user/action.ts'
 import { getPlaylistIndex } from '@/core/playlistIndex'
 import Menu, { type MenuType, type Position } from '@/components/common/Menu'
+import SonglistDetail from '../../../SonglistDetail'
+import ListItem from './ListItem'
 import PlaylistEditModal, { type PlaylistEditModalType } from './PlaylistEditModal'
 import MusicInfoOnline = LX.Music.MusicInfoOnline
 
@@ -307,11 +307,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     // 与歌单卡片的 marginHorizontal(md=16) 对齐，标题与列表左右缩进一致
     paddingHorizontal: designSpacing.md,
+    // 稍微下移：大标题贴着安全区边缘时，即使不裁切也显得压顶
+    paddingTop: 4,
     marginBottom: designSpacing.sm,
   },
   titleText: {
     fontWeight: '800',
-    lineHeight: 36,
+    // 不写死 lineHeight：字号走 setSpText 会按屏宽放大（iPhone 15 Pro Max 上 30 号字
+    // 实际接近 34pt，自然行高约 41pt），写死 36 会把字形上缘裁掉——「QQ 歌单」的 Q
+    // 圆弧被削平就是这个原因。交给系统按字体度量算行高。
     marginLeft: designSpacing.sm,
   },
   emptyHint: {

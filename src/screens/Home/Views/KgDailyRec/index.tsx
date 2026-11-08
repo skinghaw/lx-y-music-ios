@@ -1,16 +1,17 @@
 import { memo, useRef, useState, useCallback } from 'react'
-import { TouchableOpacity, View, ScrollView } from 'react-native'
+import { View } from 'react-native'
+import PagerView, { type PagerViewOnPageSelectedEvent } from 'react-native-pager-view'
 import Text from '@/components/common/Text'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { designSpacing } from '@/theme/DesignTokens'
-import PagerView, { type PagerViewOnPageSelectedEvent } from 'react-native-pager-view'
-import RecSongs from './RecSongs'
-import { BorderWidths } from '@/theme'
 import { setNavActiveId } from '@/core/common'
 import PageTopInset from '@/components/common/PageTopInset'
+import PageBackButton from '@/components/common/PageBackButton'
+import SegmentedTabs from '@/components/common/SegmentedTabs'
 import SwipeBackArea from '@/components/common/SwipeBackArea'
+import RecSongs from './RecSongs'
 
 type TabType = 'recommend' | 'everyday'
 
@@ -18,42 +19,6 @@ const TABS: Array<{ id: TabType, label: string }> = [
   { id: 'recommend', label: '每日推荐' },
   { id: 'everyday', label: '新歌速递' },
 ]
-
-const Tabs = ({
-  activeTab,
-  onTabChange,
-}: {
-  activeTab: TabType
-  onTabChange: (tab: TabType) => void
-}) => {
-  const theme = useTheme()
-  return (
-    <ScrollView
-      style={styles.tabsScroll}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.tabsContainer}
-    >
-      {TABS.map((tab) => (
-        <TouchableOpacity
-          key={tab.id}
-          style={styles.tab}
-          onPress={() => { onTabChange(tab.id) }}
-        >
-          <Text
-            style={[
-              styles.tabText,
-              { borderBottomColor: activeTab === tab.id ? theme['c-primary-font-active'] : 'transparent' },
-            ]}
-            color={theme['c-font']}
-          >
-            {tab.label}
-          </Text>
-        </TouchableOpacity>
-      ))}
-    </ScrollView>
-  )
-}
 
 export default memo(() => {
   const [activeTab, setActiveTab] = useState<TabType>('recommend')
@@ -89,11 +54,17 @@ export default memo(() => {
       <View style={styles.titleBlock}>
         {/* 与「推荐」页大标题同一条水平线：同字号/字重，标题行与推荐页 header 行等高、垂直居中 */}
         <View style={styles.titleRow}>
+          <PageBackButton onPress={handleBackToDiscovery} />
           <Text style={styles.titleText} size={34} color={theme['c-font']}>
             {t('nav_kg_daily_rec')}
           </Text>
         </View>
-        <Tabs activeTab={activeTab} onTabChange={handleTabChange} />
+        <SegmentedTabs
+          style={styles.tabs}
+          items={TABS.map(item => ({ key: item.id, label: item.label }))}
+          value={activeTab}
+          onChange={handleTabChange}
+        />
       </View>
     </>
   )
@@ -133,29 +104,17 @@ const styles = createStyle({
   // 标题垂直居中后，两页大标题才落在同一条水平线上
   titleRow: {
     minHeight: 42,
-    justifyContent: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   titleText: {
     fontWeight: '800',
+    marginLeft: designSpacing.sm,
     // 不写死 lineHeight：行高小于字高会把字形往上顶（更贴状态栏）、字号放大时还会裁掉笔画，
     // 与「推荐」页大标题一致，交给系统按字体度量计算
   },
   // 两个 tab 同一行：横向滚动兜底，字号放大 / 窄屏放不下时可左右滑动，不会换行或被裁掉
-  tabsScroll: {
-    flexGrow: 0,
-    flexShrink: 1,
+  tabs: {
     marginTop: 4,
-  },
-  tabsContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  tab: {
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-  },
-  tabText: {
-    paddingBottom: 5,
-    borderBottomWidth: BorderWidths.normal3,
   },
 })
