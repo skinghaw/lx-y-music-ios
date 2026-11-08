@@ -2,12 +2,12 @@ import { useMemo, useRef, useState, forwardRef, useImperativeHandle } from 'reac
 import { FlatList, type FlatListProps, RefreshControl, View } from 'react-native'
 
 // import { useMusicList } from '@/store/list/hook'
-import CommentFloor, { type CommentFloorActions } from './CommentFloor'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
-import { type Comment } from '../utils'
 import { useI18n } from '@/lang'
 import Text from '@/components/common/Text'
+import { type Comment } from '../utils'
+import CommentFloor, { type CommentFloorActions } from './CommentFloor'
 
 type FlatListType = FlatListProps<Comment>
 

@@ -1,10 +1,7 @@
 import { memo, useMemo, useEffect, useRef, useState, useCallback } from 'react'
 import { View, TouchableOpacity, Alert, KeyboardAvoidingView, Platform } from 'react-native'
 import PagerView, { type PagerViewOnPageSelectedEvent } from 'react-native-pager-view'
-import Header from './components/Header'
 import { Icon } from '@/components/common/Icon'
-import CommentHot from './CommentHot'
-import CommentNew from './CommentNew'
 import { createStyle, toast } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
@@ -19,8 +16,12 @@ import { scaleSizeH } from '@/utils/pixelRatio'
 import { BorderWidths } from '@/theme'
 import settingState from '@/store/setting/state'
 import userState from '@/store/user/state'
+import CommentNew from './CommentNew'
+import CommentHot from './CommentHot'
+import Header from './components/Header'
 import CommentInput, { type CommentInputType, type ReplyInfo } from './components/CommentInput'
 import { sendComment, replyComment, deleteComment, type Comment } from './utils'
+import { switchNextCommentTarget } from './crossSource'
 
 type ActiveId = 'hot' | 'new'
 
@@ -62,6 +63,7 @@ const HotCommentPage = memo(
     forceRender,
     musicInfo,
     onUpdateTotal,
+    onUpdateSource,
     actions,
     refreshKey,
   }: {
@@ -70,13 +72,14 @@ const HotCommentPage = memo(
     forceRender?: boolean
     musicInfo: LX.Music.MusicInfoOnline
     onUpdateTotal: (total: number) => void
+    onUpdateSource?: (source: LX.OnlineSource) => void
     actions?: any
     refreshKey?: number
   }) => {
     const initedRef = useRef(false)
     const comment = useMemo(
-      () => <CommentHot musicInfo={musicInfo} onUpdateTotal={onUpdateTotal} actions={actions} refreshKey={refreshKey} />,
-      [musicInfo, onUpdateTotal, actions, refreshKey],
+      () => <CommentHot musicInfo={musicInfo} onUpdateTotal={onUpdateTotal} onUpdateSource={onUpdateSource} actions={actions} refreshKey={refreshKey} />,
+      [musicInfo, onUpdateTotal, onUpdateSource, actions, refreshKey],
     )
     switch (activeId) {
       case 'hot':
@@ -94,6 +97,7 @@ const NewCommentPage = memo(
     forceRender,
     musicInfo,
     onUpdateTotal,
+    onUpdateSource,
     actions,
     refreshKey,
   }: {
@@ -102,13 +106,14 @@ const NewCommentPage = memo(
     forceRender?: boolean
     musicInfo: LX.Music.MusicInfoOnline
     onUpdateTotal: (total: number) => void
+    onUpdateSource?: (source: LX.OnlineSource) => void
     actions?: any
     refreshKey?: number
   }) => {
     const initedRef = useRef(false)
     const comment = useMemo(
-      () => <CommentNew musicInfo={musicInfo} onUpdateTotal={onUpdateTotal} actions={actions} refreshKey={refreshKey} />,
-      [musicInfo, onUpdateTotal, actions, refreshKey],
+      () => <CommentNew musicInfo={musicInfo} onUpdateTotal={onUpdateTotal} onUpdateSource={onUpdateSource} actions={actions} refreshKey={refreshKey} />,
+      [musicInfo, onUpdateTotal, onUpdateSource, actions, refreshKey],
     )
     switch (activeId) {
       case 'new':
@@ -139,12 +144,17 @@ export default memo(({ componentId }: { componentId: string }) => {
   const commentInputRef = useRef<CommentInputType>(null)
   const [isSending, setIsSending] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
+  /** 实际取到评论的平台：跨平台回退后可能不同于歌曲所在平台 */
+  const [actualSource, setActualSource] = useState<LX.OnlineSource | null>(null)
+  const [isSwitching, setIsSwitching] = useState(false)
 
-  // Check if user is logged in to NetEase and the song is from wy source
+  // 发送 / 回复 / 删除只实现了网易云；若当前显示的确实是其他平台的评论，
+  // 输入框没有意义（发出去的评论也归不到那首歌上）
   const isWyLoggedIn = useMemo(() => {
     const cookie = settingState.setting['common.wy_cookie']
-    return !!(cookie && musicInfo && musicInfo.source === 'wy')
-  }, [musicInfo])
+    const source = actualSource ?? musicInfo?.source
+    return !!(cookie && musicInfo && source === 'wy')
+  }, [musicInfo, actualSource])
 
   const currentUid = useMemo(() => {
     return userState.wy_uid
@@ -188,6 +198,39 @@ export default memo(({ componentId }: { componentId: string }) => {
   const setNewTotal = useCallback((total: number) => {
     setTotal((totalInfo) => ({ ...totalInfo, new: total }))
   }, [])
+
+  /** 列表上报实际平台（自动回退或手动切换后会变化） */
+  const handleUpdateSource = useCallback((source: LX.OnlineSource) => {
+    setActualSource((prev) => (prev === source ? prev : source))
+  }, [])
+
+  /**
+   * 手动换平台：按「平台优先级」在候选链里轮换。
+   * 首次调用会触发一次同曲搜索（耗时不定），所以先提示再异步进行。
+   */
+  const handleSwitchSource = useCallback(() => {
+    if (!musicInfo || isSwitching) return
+    setIsSwitching(true)
+    toast(t('comment_switch_source_loading'))
+    void switchNextCommentTarget(musicInfo as LX.Music.MusicInfoOnline)
+      .then((target) => {
+        if (!target) {
+          toast(t('comment_switch_source_none'))
+          return
+        }
+        setActualSource(target.source)
+        setRefreshKey((key) => key + 1)
+        toast(t('comment_source_switched', {
+          source: t(`source_alias_${target.source}` as any),
+        }))
+      })
+      .catch(() => {
+        toast(t('comment_switch_source_failed'))
+      })
+      .finally(() => {
+        setIsSwitching(false)
+      })
+  }, [musicInfo, isSwitching, t])
 
   // Comment action handlers
   const handleReply = useCallback((comment: Comment) => {
@@ -301,12 +344,38 @@ export default memo(({ componentId }: { componentId: string }) => {
                 />
               ))}
           </View>
-          <View>
+          <View style={styles.rightBar}>
+            {actualSource
+              ? (
+                <TouchableOpacity
+                  onPress={handleSwitchSource}
+                  disabled={isSwitching}
+                  style={styles.sourceBtn}
+                >
+                  <Text size={12} color={theme['c-600']} numberOfLines={1}>
+                    {isSwitching
+                      ? t('comment_switch_source_short')
+                      : t(`source_alias_${actualSource}` as any)}
+                  </Text>
+                </TouchableOpacity>
+                )
+              : null}
             <TouchableOpacity onPress={refreshComment} style={{ ...styles.btn, width: BAR_HEIGHT }}>
               <Icon name="available_updates" size={20} color={theme['c-600']} />
             </TouchableOpacity>
           </View>
         </View>
+        {actualSource && musicInfo && musicInfo.source !== actualSource
+          ? (
+            <View style={[styles.fallbackBar, { backgroundColor: theme['c-primary-light-100-alpha-300'] }]}>
+              <Text size={11} color={theme['c-600']} numberOfLines={1}>
+                {t('comment_source_fallback', {
+                  source: t(`source_alias_${actualSource}` as any),
+                })}
+              </Text>
+            </View>
+            )
+          : null}
         {isHorizontal
           // 横屏分栏：热门 / 最新并排，充分利用 iPad 横向空间
           ? (
@@ -317,6 +386,7 @@ export default memo(({ componentId }: { componentId: string }) => {
                   forceRender
                   musicInfo={musicInfo as LX.Music.MusicInfoOnline}
                   onUpdateTotal={setHotTotal}
+                  onUpdateSource={handleUpdateSource}
                   actions={commentActions}
                   refreshKey={refreshKey}
                 />
@@ -328,6 +398,7 @@ export default memo(({ componentId }: { componentId: string }) => {
                   forceRender
                   musicInfo={musicInfo as LX.Music.MusicInfoOnline}
                   onUpdateTotal={setNewTotal}
+                  onUpdateSource={handleUpdateSource}
                   actions={commentActions}
                   refreshKey={refreshKey}
                 />
@@ -346,6 +417,7 @@ export default memo(({ componentId }: { componentId: string }) => {
                   activeId={activeId}
                   musicInfo={musicInfo as LX.Music.MusicInfoOnline}
                   onUpdateTotal={setHotTotal}
+                  onUpdateSource={handleUpdateSource}
                   actions={commentActions}
                   refreshKey={refreshKey}
                 />
@@ -355,6 +427,7 @@ export default memo(({ componentId }: { componentId: string }) => {
                   activeId={activeId}
                   musicInfo={musicInfo as LX.Music.MusicInfoOnline}
                   onUpdateTotal={setNewTotal}
+                  onUpdateSource={handleUpdateSource}
                   actions={commentActions}
                   refreshKey={refreshKey}
                 />
@@ -386,6 +459,11 @@ export default memo(({ componentId }: { componentId: string }) => {
     isSending,
     commentActions,
     isHorizontal,
+    actualSource,
+    isSwitching,
+    handleUpdateSource,
+    handleSwitchSource,
+    t,
   ])
 
   return (
@@ -421,6 +499,23 @@ const styles = createStyle({
     flex: 1,
     flexDirection: 'row',
     paddingLeft: 5,
+  },
+  rightBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  // 当前评论平台 / 换平台按钮：宽限制避免长平台名把刷新按钮挤掉
+  sourceBtn: {
+    maxWidth: 96,
+    paddingLeft: 8,
+    paddingRight: 8,
+    height: '100%',
+    justifyContent: 'center',
+  },
+  // 跨平台回退提示条
+  fallbackBar: {
+    paddingVertical: 3,
+    paddingHorizontal: 12,
   },
   tabBtn: {
     // flex: 1,

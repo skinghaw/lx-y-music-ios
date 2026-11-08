@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { filterList, getNewComment } from './utils'
-import music from '@/utils/musicSdk'
 import List, { type ListType } from './components/List'
 import { type CommentFloorActions } from './components/CommentFloor'
 const limit = 15
@@ -8,11 +7,14 @@ const limit = 15
 export default ({
   musicInfo,
   onUpdateTotal,
+  onUpdateSource,
   actions,
   refreshKey,
 }: {
   musicInfo: LX.Music.MusicInfoOnline
   onUpdateTotal: (total: number) => void
+  /** 上报实际取到评论的平台：跨平台回退后可能不同于歌曲所在平台 */
+  onUpdateSource?: (source: LX.OnlineSource) => void
   actions?: CommentFloorActions
   refreshKey?: number
 }) => {
@@ -59,36 +61,41 @@ export default ({
     }
   }
   const handleListLoadMore = () => {
-    console.log('load')
     if (listInfo.current.isLoading || listInfo.current.isEnd) return
     const list = listRef.current?.getList() ?? []
     const page = list.length ? listInfo.current.page + 1 : 1
     listRef.current?.setStatus('loading')
     void handleGetComment(musicInfo, page)
-      .then(({ comments }) => {
+      .then(({ comments, source }) => {
         let isEnd = page >= listInfo.current.maxPage
         if (listInfo.current.isEnd != isEnd) listInfo.current.isEnd = isEnd
         listRef.current?.setList(filterList([...listRef.current.getList(), ...comments]))
+        onUpdateSource?.(source)
       })
       .finally(updateStatus)
+      .catch(() => { /* 失败状态已由 updateStatus 呈现 */ })
   }
 
   const handleListRefresh = useCallback(() => {
     listRef.current?.setStatus('refreshing')
     void handleGetComment(musicInfo, 1)
-      .then(({ comments, maxPage, total }) => {
+      .then(({ comments, maxPage, total, source }) => {
         listInfo.current.total = total
         listInfo.current.maxPage = maxPage
         onUpdateTotal(total)
         let isEnd = maxPage === 1
         if (listInfo.current.isEnd != isEnd) listInfo.current.isEnd = isEnd
         listRef.current?.setList(filterList(comments))
+        onUpdateSource?.(source)
       })
       .finally(updateStatus)
-  }, [musicInfo, onUpdateTotal])
+      .catch(() => { /* 失败状态已由 updateStatus 呈现 */ })
+  }, [musicInfo, onUpdateTotal, onUpdateSource])
 
   const handleShowComment = useCallback((musicInfo: LX.Music.MusicInfoOnline) => {
-    if (!musicInfo.id || !(music[musicInfo.source])?.comment) return
+    // 不再在这里判断「当前平台有没有评论」：没有评论能力的平台会由
+    // crossSource 回退到同曲的其他平台；这里直接 return 会让列表永久停在「加载中」
+    if (!musicInfo.id) return
     listInfo.current.page = 1
     listInfo.current.total = 0
     listInfo.current.maxPage = 1
@@ -97,10 +104,11 @@ export default ({
     listInfo.current.isLoadError = false
     listRef.current?.setList([])
     listRef.current?.setStatus('loading')
-    void handleGetComment(musicInfo, 1).then(({ comments, maxPage, total }) => {
+    void handleGetComment(musicInfo, 1).then(({ comments, maxPage, total, source }) => {
       listInfo.current.total = total
       listInfo.current.maxPage = maxPage
       onUpdateTotal(total)
+      onUpdateSource?.(source)
       let isEnd = maxPage === 1
       if (listInfo.current.isEnd != isEnd) listInfo.current.isEnd = isEnd
       setTimeout(() => {
@@ -108,7 +116,11 @@ export default ({
         setTimeout(updateStatus, 300)
       }, 300)
     })
-  }, [onUpdateTotal])
+      // 首屏失败原先没有兜底：handleGetComment 内部 catch 后 rethrow，
+      // 这里只挂了 then → 状态永远停在 loading。补上 finally 让列表显示「加载失败」。
+      .finally(updateStatus)
+      .catch(() => { /* 失败状态已由 updateStatus 呈现 */ })
+  }, [onUpdateTotal, onUpdateSource])
 
   useEffect(() => {
     handleShowComment(musicInfo)
