@@ -7,5 +7,10 @@
 	     用自己带该资格的开发者证书重签时才会真正写进系统。 -->
 	<key>com.apple.developer.carplay-audio</key>
 	<true/>
+	<!-- 桌面小组件共享数据（与 ios/LxMusicWidget 的 App Group 必须一致） -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.LX-YMusic.shuhao</string>
+	</array>
 </dict>
 </plist>

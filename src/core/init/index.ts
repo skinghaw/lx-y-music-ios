@@ -17,6 +17,7 @@ import { withTimeout } from '@/utils/withTimeout'
 import defaultSetting from '@/config/defaultSetting'
 import initUiMode from './uiMode'
 import initCarPlay from './carPlay'
+import initWidget from './widget'
 import { initDeeplink } from './deeplink'
 import initCommonState from './common'
 import initSync from './sync'
@@ -97,6 +98,14 @@ export default async() => {
     bootLog('CarPlay inited.')
   } catch (err: any) {
     bootLog(`CarPlay init failed: ${err?.message ?? err}`)
+  }
+
+  // 桌面小组件：同上，未编译 Widget 扩展时为空操作
+  try {
+    initWidget()
+    bootLog('Widget inited.')
+  } catch (err: any) {
+    bootLog(`Widget init failed: ${err?.message ?? err}`)
   }
 
   startCookieKeepAlive()

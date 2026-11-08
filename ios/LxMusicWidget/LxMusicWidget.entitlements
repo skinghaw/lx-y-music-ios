@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 小组件与主 App 共享播放状态。
+	     注意：App Group 需要付费 Apple Developer Program（或越狱环境注入）；
+	     免费 Personal Team 签名时该能力不可用，小组件会读不到数据（显示默认文案）。 -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.LX-YMusic.shuhao</string>
+	</array>
+</dict>
+</plist>
