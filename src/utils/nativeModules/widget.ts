@@ -20,8 +20,30 @@ export interface WidgetNowPlayingInfo {
   duration?: number
 }
 
+/** 小组件数据通道诊断结果（区分「签名没带授权」和「逻辑没写进去」） */
+export interface WidgetDiagnosis {
+  appGroupId: string
+  /** 当前进程签名里的 App Group 授权；为空 = 签名没带，小组件必然读不到 */
+  entitledGroups: string[]
+  hasContainer: boolean
+  containerPath: string
+  hasDefaults: boolean
+  writeOk: boolean
+  title: string
+  artist: string
+  songId: string
+  isPlaying: boolean
+  position: number
+  duration: number
+  updatedAt: number
+  coverFile: string
+  coverExists: boolean
+}
+
 interface WidgetNativeModule {
   updateNowPlaying?: (info: WidgetNowPlayingInfo) => void
+  diagnose?: () => Promise<WidgetDiagnosis>
+  reloadTimelines?: () => void
 }
 
 const native = NativeModules.LXWidget as WidgetNativeModule | undefined
@@ -34,5 +56,23 @@ export const updateWidgetNowPlaying = (info: WidgetNowPlayingInfo) => {
     native?.updateNowPlaying?.(info)
   } catch (err: any) {
     log.warn(`[Widget] 更新失败: ${err?.message ?? err}`)
+  }
+}
+
+export const diagnoseWidget = async(): Promise<WidgetDiagnosis | null> => {
+  if (typeof native?.diagnose !== 'function') return null
+  try {
+    return await native.diagnose()
+  } catch (err: any) {
+    log.warn(`[Widget] 诊断失败: ${err?.message ?? err}`)
+    return null
+  }
+}
+
+export const reloadWidgetTimelines = () => {
+  try {
+    native?.reloadTimelines?.()
+  } catch (err: any) {
+    log.warn(`[Widget] 刷新失败: ${err?.message ?? err}`)
   }
 }

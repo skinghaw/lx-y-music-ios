@@ -2592,7 +2592,12 @@ static NSArray<NSString *> *LXDocumentTypesForExtensions(id extTypes) {
       continue;
     }
     if ([ext isEqualToString:@"json"]) {
+      // 只写 public.json 时，从微信 / AirDrop / 其它 App 存进「文件」的 .json
+      // 常常被系统标成 public.data / dyn.*，文件选择器里直接灰掉或压根不显示，
+      // 用户看到的就是「点了导入没反应」。这里跟 js 一样补通用类型兜底。
       [types addObject:@"public.json"];
+      [types addObject:@"public.text"];
+      [types addObject:@"public.data"];
       continue;
     }
     if ([ext isEqualToString:@"lxmc"]) {

@@ -17,6 +17,7 @@ import IsShowBluetoothLyric from './IsShowBluetoothLyric'
 import IsS2T from './IsS2T'
 import CardSelfCheck from './CardSelfCheck'
 import ClearCache from './ClearCache'
+import CachePolicy from './CachePolicy'
 import PlayHighQuality from './PlayHighQuality'
 import PlaybackStrategy from './PlaybackStrategy'
 import SourceOrderEditor from './SourceOrderEditor'
@@ -48,6 +49,8 @@ export default memo(() => {
           />
           )
         : null}
+      {/* 缓存策略：默认不缓存播放地址与歌词，拖进度条才存一次 */}
+      <CachePolicy />
       <IsAutoSkipOnError />
       <IsSavePlayTime />
       <IsAutoPlayOnStartup />

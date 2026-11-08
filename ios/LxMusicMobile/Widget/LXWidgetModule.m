@@ -2,6 +2,7 @@
 // WidgetCenter 是 WidgetKit 的 Swift 类型，ObjC 侧拿不到；由 LXWidgetCenterBridge.swift
 // 包一层（生成头文件名 = PRODUCT_MODULE_NAME + -Swift.h）。
 #import "LxMusicMobile-Swift.h"
+#import <Security/Security.h>
 
 static NSString *const kLXWidgetAppGroupId = @"group.com.LX-YMusic.shuhao";
 static NSString *const kLXWidgetKeyTitle = @"lx_now_title";
@@ -114,6 +115,71 @@ RCT_EXPORT_METHOD(updateNowPlaying:(NSDictionary *)info) {
     // 通知 WidgetKit 立即刷新（等效于 Swift 的 WidgetCenter.shared.reloadAllTimelines()）
     [LXWidgetCenterBridge reloadAllTimelines];
   }
+}
+
+/// 诊断小组件的数据通道。
+///
+/// 「JS 桥存在」不等于「数据能到小组件」：App Group 需要**签名里带上**
+/// com.apple.security.application-groups（免费证书 / 只签主 App 没签扩展都会断）。
+/// 这里把每一步都摊开，方便一眼看出是签名问题还是逻辑问题。
+RCT_EXPORT_METHOD(diagnose:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSMutableDictionary *result = [NSMutableDictionary dictionary];
+  result[@"appGroupId"] = kLXWidgetAppGroupId;
+
+  // ① 当前进程签名里的 App Group 授权（最关键：为空 = 签名没带，写什么都白写）
+  NSMutableArray<NSString *> *entitledGroups = [NSMutableArray array];
+  SecTaskRef task = SecTaskCreateFromSelf(NULL);
+  if (task) {
+    CFTypeRef groups = SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.security.application-groups"), NULL);
+    if (groups) {
+      if (CFGetTypeID(groups) == CFArrayGetTypeID()) {
+        for (id item in (__bridge NSArray *)groups) {
+          if ([item isKindOfClass:[NSString class]]) [entitledGroups addObject:item];
+        }
+      }
+      CFRelease(groups);
+    }
+    CFRelease(task);
+  }
+  result[@"entitledGroups"] = entitledGroups;
+
+  // ② 共享容器是否可访问
+  NSURL *container = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:kLXWidgetAppGroupId];
+  result[@"hasContainer"] = @(container != nil);
+  result[@"containerPath"] = container.path ?: @"";
+
+  // ③ 写入 / 回读
+  NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kLXWidgetAppGroupId];
+  result[@"hasDefaults"] = @(defaults != nil);
+  NSString *token = [NSString stringWithFormat:@"%.0f", [[NSDate date] timeIntervalSince1970] * 1000];
+  [defaults setObject:token forKey:@"lx_diag_token"];
+  [defaults synchronize];
+  result[@"writeOk"] = @([token isEqualToString:[defaults stringForKey:@"lx_diag_token"] ?: @""]);
+
+  // ④ 当前快照内容
+  result[@"title"] = [defaults stringForKey:kLXWidgetKeyTitle] ?: @"";
+  result[@"artist"] = [defaults stringForKey:kLXWidgetKeyArtist] ?: @"";
+  result[@"songId"] = [defaults stringForKey:kLXWidgetKeySongId] ?: @"";
+  result[@"isPlaying"] = @([defaults boolForKey:kLXWidgetKeyPlaying]);
+  result[@"position"] = @([defaults doubleForKey:kLXWidgetKeyPosition]);
+  result[@"duration"] = @([defaults doubleForKey:kLXWidgetKeyDuration]);
+  result[@"updatedAt"] = @([defaults doubleForKey:kLXWidgetKeyUpdatedAt]);
+  NSString *coverFile = [defaults stringForKey:kLXWidgetKeyCover] ?: @"";
+  result[@"coverFile"] = coverFile;
+  NSURL *coverDir = LXCoverDirectory();
+  result[@"coverExists"] = @(coverDir != nil && coverFile.length > 0 &&
+    [NSFileManager.defaultManager fileExistsAtPath:[coverDir URLByAppendingPathComponent:coverFile].path]);
+
+  resolve(result);
+}
+
+/// 手动触发一次刷新（诊断用）
+RCT_EXPORT_METHOD(reloadTimelines) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [LXWidgetCenterBridge reloadAllTimelines];
+  });
 }
 
 @end

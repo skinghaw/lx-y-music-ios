@@ -41,10 +41,21 @@ export default memo(() => {
   }, [t])
 
   const handleImport = useCallback(() => {
+    // 每一步都给反馈：文件选择器在某些签名/模态叠层下会静默卡住，
+    // 「点了没反应」时至少能看到卡在哪一步。
+    toast(t('setting_backup_kmusic_import_reading'))
     void selectFile({ extTypes: ['json'] })
       .then(async(res) => {
-        if (!res?.data) return
+        if (!res?.data) {
+          toast(t('setting_backup_kmusic_import_no_file'), 'long')
+          return
+        }
+        toast(t('setting_backup_kmusic_import_parsing'))
         const result = await importKMusicBackupFromFile(res.data)
+        if (!result.playlistCount && !result.songCount && !result.historyCount && !result.statsImported) {
+          toast(t('setting_backup_kmusic_import_empty'), 'long')
+          return
+        }
         toast(t('setting_backup_kmusic_import_success', {
           playlistCount: result.playlistCount,
           songCount: result.songCount,

@@ -28,6 +28,7 @@ import {
   updateScrobbleTotalTime,
 } from '@/core/player/scrobble'
 import { recordPlayStart, recordPlayTime } from '@/core/playStats'
+import { openSeekCacheWindow } from '@/core/cachePolicy'
 
 // 对齐上游 usePlaybackPersistence 的保存语义：始终持久化播放位置，
 // time 按开关取值——「记住播放进度」开启存真实进度，关闭存 0（下次从头播）。
@@ -554,6 +555,9 @@ export default () => {
     restorePlayTimeTrack = musicId
     isRestorePlayColdStart = false
     lastSeekIntentAt = Date.now()
+    // 缓存策略：拖动进度条会触发重新取链，这里的地址值得存一次
+    // （平时不缓存，避免大量 URL 条目挤占存储）
+    openSeekCacheWindow()
     pullBackCount = 0
     // 用户自己 seek 了：暂停恢复意图作废（新落点才是意图位置）
     pauseResumePosition = null

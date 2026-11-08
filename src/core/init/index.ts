@@ -3,6 +3,7 @@ import RNFS from 'react-native-fs'
 import { initSetting, showPactModal, updateSetting } from '@/core/common'
 import registerPlaybackService from '@/plugins/player/service'
 import { initPlayStats } from '@/core/playStats'
+import { applyCachePolicy } from '@/core/cachePolicy'
 import { setApiSource } from '@/core/apiSource'
 import commonActions from '@/store/common/action'
 import settingState from '@/store/setting/state'
@@ -71,6 +72,13 @@ export default async() => {
 
   setApiSource(setting['common.apiSource'])
   bootLog('Api inited.')
+
+  // 缓存策略：默认不缓存播放地址与歌词，只有拖进度条时存一次
+  applyCachePolicy(setting)
+  global.state_event.on('configUpdated', (_keys: string[], updated: Partial<LX.AppSetting>) => {
+    applyCachePolicy(updated)
+  })
+  bootLog('Cache policy inited.')
 
   registerPlaybackService()
   bootLog('Playback Service Registered.')

@@ -110,6 +110,10 @@ const defaultSetting: LX.AppSetting = {
   // 默认「自动切换音源」，与上游 allowToggleSource 恒为 true 的既有行为一致：
   // 老用户升级后不会突然失去「取不到地址就换平台」的能力。
   'player.playStrategy': 'toggleSource' as PlayStrategy,
+  // 缓存策略：默认不缓存音频地址与歌词（只在你拖进度条时把当前地址存一次），
+  // 避免大量缓存条目挤占存储、也和「换源结果写回歌单」那套数据互不干扰
+  'player.cacheMusicUrl': false,
+  'player.cacheLyric': false,
   // 参与自动换源的音源顺序（数组顺序即尝试顺序）
   'player.toggleSourceOrder': [...DEFAULT_SOURCE_ORDER],
   // 上述列表里未勾选的音源（不参与换源）

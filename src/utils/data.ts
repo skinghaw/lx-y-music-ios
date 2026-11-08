@@ -8,6 +8,7 @@ import {
   getDataMultiple,
 } from '@/plugins/storage'
 import { DEFAULT_SETTING, LIST_IDS, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
+import { shouldCacheLyric, shouldCacheMusicUrl } from '@/core/cachePolicy'
 import { throttle } from './common'
 export { storageDataPrefix }
 // import { gzip, ungzip } from '@/utils/nativeModules/gzip'
@@ -401,8 +402,11 @@ export const removeListMusics = async(ids: string[]): Promise<void> => {
 
 export const getMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality) =>
   getData<string>(`${storageDataPrefix.musicUrl}${musicInfo.id}_${type}`).then((url) => url ?? '')
-export const saveMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality, url: string) =>
-  saveData(`${storageDataPrefix.musicUrl}${musicInfo.id}_${type}`, url)
+export const saveMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality, url: string) => {
+  // 默认不缓存播放地址；只有「拖动进度条」打开的窗口里放行一次（见 core/cachePolicy.ts）
+  if (!shouldCacheMusicUrl()) return
+  return saveData(`${storageDataPrefix.musicUrl}${musicInfo.id}_${type}`, url)
+}
 export const clearMusicUrl = async(keys?: string[]) => {
   if (!keys) keys = (await getAllKeys()).filter((key) => key.startsWith(storageDataPrefix.musicUrl))
   await removeDataMultiple(keys)
@@ -412,8 +416,11 @@ export const getLyric = async(musicInfo: LX.Music.MusicInfo) =>
   getData<LX.Music.LyricInfo>(`${storageDataPrefix.lyric}${musicInfo.id}`).then(
     (lrcInfo) => lrcInfo ?? { lyric: '' },
   )
-export const saveLyric = async(musicInfo: LX.Music.MusicInfo, lyricInfo: LX.Music.LyricInfo) =>
-  saveData(`${storageDataPrefix.lyric}${musicInfo.id}`, lyricInfo)
+export const saveLyric = async(musicInfo: LX.Music.MusicInfo, lyricInfo: LX.Music.LyricInfo) => {
+  // 歌词默认不落盘（每次播放现取），设置里可单独打开
+  if (!shouldCacheLyric()) return
+  return saveData(`${storageDataPrefix.lyric}${musicInfo.id}`, lyricInfo)
+}
 export const clearLyric = async(keys?: string[]) => {
   if (!keys) keys = (await getAllKeys()).filter((key) => key.startsWith(storageDataPrefix.lyric))
   await removeDataMultiple(keys)
