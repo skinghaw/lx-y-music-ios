@@ -320,15 +320,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: designSpacing.md,
     marginBottom: designSpacing.sm,
   },
-  tabItem: {
-    flex: 1,
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  tabText: {
-    paddingBottom: 3,
-    borderBottomWidth: 2,
-  },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
