@@ -55,7 +55,7 @@ export default memo(() => {
       .finally(() => { setChecking(false) })
   }, [checking])
 
-  const groupOk = diag ? diag.entitledGroups.includes(diag.appGroupId) : false
+  const groupOk = diag ? (diag.hasContainer && diag.writeOk) : false
 
   return (
     <Section>
@@ -93,11 +93,11 @@ export default memo(() => {
           {diag
             ? (
               <View style={[styles.diagBox, { borderColor: theme['c-primary-alpha-100'] }]}>
-                <Text size={12} color={groupOk ? theme['c-primary'] : theme['c-font-label']}>
-                  App Group 授权：{groupOk ? '已带上' : '缺失'}（{diag.entitledGroups.length ? diag.entitledGroups.join(', ') : '空'}）
+                <Text size={12} color={diag.hasContainer ? theme['c-primary'] : theme['c-font-label']}>
+                  共享容器：{diag.hasContainer ? '可访问' : '拿不到（签名缺 App Group）'}
                 </Text>
                 <Text size={12} color={theme['c-font-label']}>
-                  共享容器：{diag.hasContainer ? '可访问' : '不可访问'}
+                  容器写文件：{diag.containerWritable ? '成功' : '失败'}
                 </Text>
                 <Text size={12} color={diag.writeOk ? theme['c-primary'] : theme['c-font-label']}>
                   写入回读：{diag.writeOk ? '成功' : '失败'}

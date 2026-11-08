@@ -23,11 +23,14 @@ export interface WidgetNowPlayingInfo {
 /** 小组件数据通道诊断结果（区分「签名没带授权」和「逻辑没写进去」） */
 export interface WidgetDiagnosis {
   appGroupId: string
-  /** 当前进程签名里的 App Group 授权；为空 = 签名没带，小组件必然读不到 */
-  entitledGroups: string[]
+  /** 能否拿到共享容器；false = 签名没带 App Group，小组件必然读不到 */
   hasContainer: boolean
   containerPath: string
+  /** 能否在容器里写文件（小组件读封面靠这条通道） */
+  containerWritable: boolean
+  probePath: string
   hasDefaults: boolean
+  /** UserDefaults 写入后能否读回 */
   writeOk: boolean
   title: string
   artist: string

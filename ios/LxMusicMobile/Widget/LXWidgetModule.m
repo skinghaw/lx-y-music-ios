@@ -2,7 +2,6 @@
 // WidgetCenter 是 WidgetKit 的 Swift 类型，ObjC 侧拿不到；由 LXWidgetCenterBridge.swift
 // 包一层（生成头文件名 = PRODUCT_MODULE_NAME + -Swift.h）。
 #import "LxMusicMobile-Swift.h"
-#import <Security/Security.h>
 
 static NSString *const kLXWidgetAppGroupId = @"group.com.LX-YMusic.shuhao";
 static NSString *const kLXWidgetKeyTitle = @"lx_now_title";
@@ -128,27 +127,27 @@ RCT_EXPORT_METHOD(diagnose:(RCTPromiseResolveBlock)resolve
   NSMutableDictionary *result = [NSMutableDictionary dictionary];
   result[@"appGroupId"] = kLXWidgetAppGroupId;
 
-  // ① 当前进程签名里的 App Group 授权（最关键：为空 = 签名没带，写什么都白写）
-  NSMutableArray<NSString *> *entitledGroups = [NSMutableArray array];
-  SecTaskRef task = SecTaskCreateFromSelf(NULL);
-  if (task) {
-    CFTypeRef groups = SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.security.application-groups"), NULL);
-    if (groups) {
-      if (CFGetTypeID(groups) == CFArrayGetTypeID()) {
-        for (id item in (__bridge NSArray *)groups) {
-          if ([item isKindOfClass:[NSString class]]) [entitledGroups addObject:item];
-        }
-      }
-      CFRelease(groups);
-    }
-    CFRelease(task);
-  }
-  result[@"entitledGroups"] = entitledGroups;
-
-  // ② 共享容器是否可访问
+  // ① 共享容器是否可访问
+  // 注：读签名里的 application-groups 授权要用 SecTaskCopyValueForEntitlement，
+  // 那是 macOS API，iOS SDK 里没有（编译直接报 unknown type name 'SecTaskRef'），
+  // 所以改成「直接测结果」：容器能不能拿到、文件能不能写进去。
+  // 容器为 nil = 签名没带 App Group，写什么都白费。
   NSURL *container = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:kLXWidgetAppGroupId];
   result[@"hasContainer"] = @(container != nil);
   result[@"containerPath"] = container.path ?: @"";
+
+  // ② 容器内写文件（小组件读封面走的就是这条通道）
+  NSString *probePath = @"";
+  BOOL containerWritable = NO;
+  if (container != nil) {
+    NSURL *docs = [container URLByAppendingPathComponent:@"Documents" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:docs withIntermediateDirectories:YES attributes:nil error:nil];
+    NSURL *probe = [docs URLByAppendingPathComponent:@"lx_probe.txt"];
+    probePath = probe.path ?: @"";
+    containerWritable = [@"ok" writeToURL:probe atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  }
+  result[@"containerWritable"] = @(containerWritable);
+  result[@"probePath"] = probePath;
 
   // ③ 写入 / 回读
   NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kLXWidgetAppGroupId];
