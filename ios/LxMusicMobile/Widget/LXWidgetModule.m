@@ -1,5 +1,7 @@
 #import "LXWidgetModule.h"
-#import <WidgetKit/WidgetKit.h>
+// WidgetCenter 是 WidgetKit 的 Swift 类型，ObjC 侧拿不到；由 LXWidgetCenterBridge.swift
+// 包一层（生成头文件名 = PRODUCT_MODULE_NAME + -Swift.h）。
+#import "LxMusicMobile-Swift.h"
 
 static NSString *const kLXWidgetAppGroupId = @"group.com.LX-YMusic.shuhao";
 static NSString *const kLXWidgetKeyTitle = @"lx_now_title";
@@ -34,9 +36,8 @@ RCT_EXPORT_METHOD(updateNowPlaying:(NSDictionary *)info) {
   [defaults setDouble:[[NSDate date] timeIntervalSince1970] forKey:kLXWidgetKeyUpdatedAt];
   [defaults synchronize];
 
-  if (@available(iOS 14.0, *)) {
-    [[WidgetCenter sharedCenter] reloadAllTimelines];
-  }
+  // 通知 WidgetKit 立即刷新（等效于 Swift 的 WidgetCenter.shared.reloadAllTimelines()）
+  [LXWidgetCenterBridge reloadAllTimelines];
 }
 
 @end
