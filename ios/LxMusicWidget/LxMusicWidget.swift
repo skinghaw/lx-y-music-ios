@@ -13,6 +13,8 @@ private let keyPosition = "lx_now_position"
 private let keyDuration = "lx_now_duration"
 private let keyCover = "lx_now_cover"
 private let coverDirName = "LXCovers"
+/// 主 App 写下的快照文件名（与 LXWidgetStore.m 的 kLXSnapshotFileName 必须一致）
+private let snapshotFileName = "lx_widget_snapshot.json"
 
 struct NowPlayingEntry: TimelineEntry {
   let date: Date
@@ -72,18 +74,66 @@ struct NowPlayingProvider: TimelineProvider {
     completion(Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(interval))))
   }
 
+  /// 快照可能出现的目录，按优先级排列：
+  ///   ① App Group 容器 —— 正版/付费签名（主 App 与扩展都签了该 group）
+  ///   ② 扩展自己的容器 —— 巨魔 / 越狱下主 App 无视沙盒直接写进来的那份
+  /// 扩展读自己的 Documents 是沙盒内行为，任何签名方式都有权限，
+  /// 所以第 ② 条是未签名环境的唯一可靠通道。
+  private func snapshotDirectories() -> [URL] {
+    var dirs: [URL] = []
+    if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) {
+      dirs.append(container.appendingPathComponent("Documents", isDirectory: true))
+    }
+    if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+      dirs.append(docs)
+    }
+    return dirs
+  }
+
+  private func readSnapshot() -> [String: Any]? {
+    for dir in snapshotDirectories() {
+      let url = dir.appendingPathComponent(snapshotFileName)
+      guard let data = try? Data(contentsOf: url),
+            let object = try? JSONSerialization.jsonObject(with: data),
+            let dict = object as? [String: Any] else { continue }
+      return dict
+    }
+    return nil
+  }
+
   private func loadCover(_ fileName: String?) -> UIImage? {
     guard let fileName, !fileName.isEmpty else { return nil }
-    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else { return nil }
-    let url = container
-      .appendingPathComponent("Documents", isDirectory: true)
-      .appendingPathComponent(coverDirName, isDirectory: true)
-      .appendingPathComponent(fileName)
-    guard let data = try? Data(contentsOf: url) else { return nil }
-    return UIImage(data: data)
+    for dir in snapshotDirectories() {
+      let url = dir
+        .appendingPathComponent(coverDirName, isDirectory: true)
+        .appendingPathComponent(fileName)
+      if let data = try? Data(contentsOf: url), let image = UIImage(data: data) {
+        return image
+      }
+    }
+    return nil
   }
 
   private func readEntry() -> NowPlayingEntry {
+    // 优先读主 App 写的 JSON 快照（两条通道结构一致）
+    if let snapshot = readSnapshot() {
+      let title = snapshot["title"] as? String ?? ""
+      let artist = snapshot["artist"] as? String ?? ""
+      let isPlaying = (snapshot["isPlaying"] as? NSNumber)?.boolValue ?? false
+      return NowPlayingEntry(
+        date: Date(),
+        title: title.isEmpty ? "LX Music" : title,
+        artist: artist.isEmpty ? "还没有播放歌曲" : artist,
+        isPlaying: isPlaying && !title.isEmpty,
+        hasSong: !title.isEmpty,
+        cover: loadCover(snapshot["cover"] as? String),
+        position: (snapshot["position"] as? NSNumber)?.doubleValue ?? 0,
+        duration: (snapshot["duration"] as? NSNumber)?.doubleValue ?? 0,
+        updatedAt: (snapshot["updatedAt"] as? NSNumber)?.doubleValue ?? 0
+      )
+    }
+
+    // 回退：旧版把状态写在 App Group UserDefaults 里，保留兼容
     let defaults = UserDefaults(suiteName: appGroupId)
     let title = defaults?.string(forKey: keyTitle) ?? ""
     let artist = defaults?.string(forKey: keyArtist) ?? ""
