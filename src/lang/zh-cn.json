@@ -138,6 +138,8 @@
   "list_refresh_info_empty": "这个歌单里没有在线歌曲",
   "list_refresh_info_done": "刷新完成：共 {total} 首，补全 {updated} 首",
   "list_refresh_info_failed": "刷新失败，请检查网络或平台登录状态",
+  "list_my_created_playlist": "自建歌单",
+  "list_my_collected_playlist": "收藏歌单",
   "list_sort_modal_by_album": "专辑名",
   "list_sort_modal_by_down": "降序",
   "list_sort_modal_by_field": "排序字段",

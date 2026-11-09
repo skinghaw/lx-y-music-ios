@@ -116,6 +116,10 @@ const List = forwardRef<ListType, ListProps>(
     const selectedListRef = useRef<LX.List.ListMusics>([])
     const currentListIdRef = useRef('')
     const waitJumpListPositionRef = useRef(false)
+    // 「滚到正在播放那首」的待办标记：由 state_event.mylistJumpToPlaying 置位。
+    // 与 waitJumpListPositionRef 分开：后者只在首次挂载时生效，而这里是每次点击
+    // 歌单都要重新生效（含「点的就是当前这张歌单、列表不会重新载入」的情况）。
+    const pendingJumpToPlayingRef = useRef(false)
     // 列信息必须响应式：iPad 旋转/分屏跨过宽高比阈值时重新计算，
     // 否则 useRef 固化挂载时刻的值，numColumns 永不更新。
     // numColumns 变更时 FlatList 必须重挂载（见下方 key），否则 RN 会报错。
@@ -192,6 +196,9 @@ const List = forwardRef<ListType, ListProps>(
         if (playerState.playMusicInfo.listId != id) return false
         const playIndex = playerState.playInfo.playIndex
         if (playIndex == null || playIndex < 0) return false
+        // 数据还没进列表时不能定位（scrollToIndex 会抛「out of range」被吞掉，
+        // 用户看到的就是「点了没反应」）——留待数据到齐后再试。
+        if (!listDataRef.current.length) return false
         try {
           // 程序化定位到当前播放：先停用幽灵守卫，避免定位结果被拉回顶部
           phantomGuard.stop()
@@ -204,6 +211,27 @@ const List = forwardRef<ListType, ListProps>(
         } catch {
           return false
         }
+      }
+
+      /**
+       * 消费一次「滚到正在播放那首」的待办请求。
+       * 立即返回 false 表示这次条件还不满足（列表没载入 / 不是正在播放的那张表），
+       * 稍后由数据载入完成的分支再消费一次。
+       */
+      const tryPendingJump = (id: string): boolean => {
+        if (!pendingJumpToPlayingRef.current) return false
+        if (jumpToPlaying(id)) {
+          pendingJumpToPlayingRef.current = false
+          return true
+        }
+        // 这张表里没有正在播放的歌：清掉待办，不要留在那里等下次莫名跳动
+        if (playerState.playMusicInfo.listId != id) pendingJumpToPlayingRef.current = false
+        return false
+      }
+
+      const handleJumpToPlayingRequest = (id: string) => {
+        pendingJumpToPlayingRef.current = true
+        scheduleRaf(() => { tryPendingJump(id) })
       }
 
       const updateList = (id: string) => {
@@ -229,6 +257,8 @@ const List = forwardRef<ListType, ListProps>(
               setListVersion((v) => v + 1)
               scheduleRaf(() => {
                 listFirstScrollRef.current = true
+                // 用户刚点过这张歌单 → 优先滚到正在播放那首（不管之前存过什么滚动位置）
+                if (tryPendingJump(id)) return
                 if (waitJumpListPositionRef.current) {
                   waitJumpListPositionRef.current = false
                   if (playerState.playMusicInfo.listId == id && playerState.playInfo.playIndex > -1) {
@@ -289,6 +319,7 @@ const List = forwardRef<ListType, ListProps>(
       } else void getListPrevSelectId().then(updateList)
 
       global.state_event.on('mylistToggled', updateList)
+      global.state_event.on('mylistJumpToPlaying', handleJumpToPlayingRequest)
       global.app_event.on('myListMusicUpdate', handleChange)
 
       return () => {
@@ -296,6 +327,7 @@ const List = forwardRef<ListType, ListProps>(
         for (const id of rafIds) cancelAnimationFrame(id)
         rafIds.length = 0
         global.state_event.off('mylistToggled', updateList)
+        global.state_event.off('mylistJumpToPlaying', handleJumpToPlayingRequest)
         global.app_event.off('myListMusicUpdate', handleChange)
       }
       // listId 刻意不进依赖：只在挂载时读一次即可（覆盖层每次打开都是全新挂载），

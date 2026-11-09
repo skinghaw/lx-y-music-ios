@@ -823,25 +823,53 @@ export default {
       const total = data.total || data.number || 0
 
       txLog.info('获取收藏歌单成功', { count: playlists.length, total })
+      // 打印首条原始字段：PlaylistFavRead 的响应字段在各版本/各账号之间差异很大，
+      // 之前连续两次按「猜字段名」修都是空白（用户实测两个空白卡片）——
+      // 留一条原始样本，下次定位不用再猜。
+      if (playlists[0]) {
+        try {
+          txLog.info('收藏歌单首条原始数据', JSON.stringify(playlists[0]).substring(0, 1200))
+        } catch {}
+      }
+
+      /** 响应里同一含义可能落在多个键上，也可能被多包一层（content / playlist） */
+      const pick = (p: any, keys: string[]): any => {
+        for (const key of keys) {
+          const v = p?.[key]
+          if (v != null && v !== '') return v
+        }
+        for (const nestKey of ['content', 'playlist', 'data', 'base']) {
+          const nest = p?.[nestKey]
+          if (!nest || typeof nest !== 'object') continue
+          for (const key of keys) {
+            const v = nest[key]
+            if (v != null && v !== '') return v
+          }
+        }
+        return undefined
+      }
 
       return {
-        list: playlists.map((p: any) => ({
-          id: String(p.tid),
-          tid: p.tid,
-          dirid: p.dirId,
-          // 字段名兼容：PlaylistFavRead 在不同版本 / 不同账号下返回的键不一致，
-          // 有时是 name，有时是 dirName / title。只取 p.name 会得到「有 2 个条目、
-          // 但名字和歌曲数全空」的歌单（用户实测反馈）。
-          name: p.name || p.dirName || p.dirname || p.title || '',
-          cover: p.logo || p.albumPicUrl || p.picUrl || p.cover || '',
-          songCount: p.songnum ?? p.songNum ?? p.songNum ?? 0,
-          desc: '',
-          isFavorites: false,
-          isCollected: true,
-          nickname: p.nickname || p.nick || '',
-          createTime: p.createtime,
-          updateTime: p.updateTime,
-        })),
+        list: playlists.map((p: any) => {
+          const name = String(pick(p, ['name', 'dirName', 'dirname', 'dissname', 'title', 'playlistName', 'listName']) ?? '')
+          const id = String(pick(p, ['dissid', 'tid', 'disstid', 'dirId', 'id']) ?? '')
+          return {
+            id,
+            tid: pick(p, ['tid']) ?? id,
+            dirid: pick(p, ['dirId', 'dirid']),
+            // 收藏歌单取详情走的是 disstid（远程歌单 id），与自建歌单的 tid 不一定相等
+            disstid: pick(p, ['dissid', 'disstid', 'tid']) ?? id,
+            name,
+            cover: String(pick(p, ['logo', 'albumPicUrl', 'picUrl', 'cover', 'img', 'bigpicUrl']) ?? ''),
+            songCount: Number(pick(p, ['songnum', 'songNum', 'song_num', 'count', 'songCount']) ?? 0) || 0,
+            desc: String(pick(p, ['desc', 'intro', 'dissdesc']) ?? ''),
+            isFavorites: false,
+            isCollected: true,
+            nickname: String(pick(p, ['nickname', 'nick', 'uin', 'creator']) ?? ''),
+            createTime: pick(p, ['createtime', 'createTime']),
+            updateTime: pick(p, ['updateTime', 'updatetime']),
+          }
+        }),
         total,
         page,
         pageSize,

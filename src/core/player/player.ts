@@ -37,6 +37,7 @@ import { filterList } from './utils'
 import { getQualityOverride, setQualityOverride } from './qualityOverride'
 import { notePlayFailure, resetPlayFailureGuard, shouldStopAutoSkip } from './autoSkipGuard'
 import { markUserPaused } from './playIntent'
+import { learnPlayedQuality } from './qualityLearn'
 import playerActions from '@/store/player/action'
 
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
@@ -357,6 +358,14 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
       loggedStaleGateValue = null
     }
     setResource(musicInfo, result.url, currentTime, result.quality)
+    // 「播过就知道」：把实际取到的音质档位写回歌单里的这一首。
+    // 本地导入的歌单没有 meta._qualitys（列表里也就没有音质标），
+    // 播放过一次之后这首就有档位信息了，音质标与后续取链都更准。
+    void learnPlayedQuality(
+      'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo,
+      result.quality,
+      playerState.playMusicInfo.listId,
+    )
   }).catch((err: any) => {
     setStatusText(err.message as string)
     global.app_event.error()

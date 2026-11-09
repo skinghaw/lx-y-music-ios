@@ -553,6 +553,10 @@ export default memo(() => {
     // 覆盖层挂载时按此值载入歌曲（以 listId 属性传给 MusicList）。
     setActiveList(item.id)
     setShowMusicList(true)
+    // 定位请求单独发：setActiveList 在「点的就是当前已选中的歌单」时会提前 return、
+    // 不广播任何事件 —— 那正是「连续点击正在播放的歌单很多遍都没反应」的原因。
+    // 这里无论如何都发一次，歌曲列表收到后自己判断这张表里有没有正在播放的那首。
+    global.state_event.mylistJumpToPlaying(item.id)
   }, [])
 
   const listItems = useMemo(() => {

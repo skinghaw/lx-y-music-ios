@@ -16,6 +16,17 @@ import txUserApi from '@/utils/musicSdk/tx/user'
 import { log } from '@/utils/log'
 import { decodeName } from '@/utils/index'
 
+/** 超时就 reject 的 Promise 包装（withTimeout 工具是 resolve 兜底值，这里要的是失败） */
+const withRejectTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> => {
+  return await new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => { reject(new Error(message)) }, timeoutMs)
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value) },
+      (error) => { clearTimeout(timer); reject(error) },
+    )
+  })
+}
+
 export interface MusicListProps {
   componentId: string
   isCreator: boolean
@@ -272,7 +283,14 @@ export default forwardRef<MusicListType, MusicListProps>(({ componentId, isCreat
         const page = 1
         setListDetailInfo(info.source, info.id)
         if (global.lx.isEnableLog) log.info('[SonglistDetail] loadList start', { source, id, page, isRefresh })
-        return getListDetail(id, source, page, isRefresh)
+        // 首屏请求必须有硬上界：部分平台接口（如 QQ 收藏歌单用错 id 时）会一直挂着不回，
+        // 界面就永远停在「加载中...」，用户既看不出是失败、也没法重试。
+        // 超时按失败处理，列表进入 error 态（可下拉重试）。
+        return withRejectTimeout(
+          getListDetail(id, source, page, isRefresh),
+          20000,
+          '歌单加载超时',
+        )
           .then((listDetail) => {
             if (global.lx.isEnableLog) log.info('[SonglistDetail] loadList got data', { songCount: listDetail.list.length, total: listDetail.total })
             const result = setListDetail(listDetail, id, page)

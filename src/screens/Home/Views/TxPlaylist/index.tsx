@@ -34,6 +34,8 @@ interface PlaylistInfo {
   isFavorites?: boolean
   isCollected?: boolean
   dirid?: number
+  /** 收藏歌单的远程歌单 id：取歌曲详情要用它（与自建歌单的 tid 不一定相同） */
+  disstid?: string
 }
 
 type TabType = 'created' | 'collected'
@@ -82,8 +84,14 @@ export default memo(() => {
       // 缓存优先：有本地缓存直接回填（不必每次进页面都联网拉列表）；
       // isRefresh（下拉刷新 / 新建、删除歌单后）强制重拉并覆盖缓存
       const result = await getPlaylistIndex('tx', { force: isRefresh })
-      setCreatedPlaylists((result.lists.created ?? []) as PlaylistInfo[])
-      setCollectedPlaylists((result.lists.collected ?? []) as PlaylistInfo[])
+      // 名字兜底：接口偶尔会返回条目但所有名字字段都为空（用户实测「两个空白卡片」）。
+      // 至少给一个可读的名字，卡片不再是一块空白、也便于点进去排查。
+      const withName = (arr: any[], prefix: string) => (arr ?? []).map((p, i) => ({
+        ...p,
+        name: (p?.name as string) || `${prefix} ${i + 1}`,
+      }))
+      setCreatedPlaylists(withName(result.lists.created, t('list_my_created_playlist')) as PlaylistInfo[])
+      setCollectedPlaylists(withName(result.lists.collected, t('list_my_collected_playlist')) as PlaylistInfo[])
     } catch (err: any) {
       console.error('获取歌单失败:', err)
       if (!isRefresh) toast(`获取歌单失败: ${err.message}`)
@@ -91,7 +99,7 @@ export default memo(() => {
       setLoading(false)
       setRefreshing(false)
     }
-  }, [])
+  }, [t])
 
   useEffect(() => {
     void fetchPlaylists()
@@ -99,7 +107,9 @@ export default memo(() => {
 
   const handleItemPress = useCallback((info: PlaylistInfo) => {
     const playlistInfo = {
-      id: info.id,
+      // 收藏歌单必须用远程歌单 id（disstid）去取详情；用本地目录 id 取不到任何歌曲，
+      // 表现就是详情页一直「加载中」。
+      id: info.disstid || info.id,
       name: info.name,
       author: '',
       img: info.cover,
@@ -216,7 +226,6 @@ export default memo(() => {
       <SwipeBackArea onBack={handleBackToMy} enabled={!selectedPlaylist} />
       {/* 屏幕左缘右划：没打开具体歌单时返回「我的」；
           打开了歌单详情时由 SonglistDetail 自己的手势处理（这里要禁用，避免一次滑动退两层） */}
-      <SwipeBackArea onBack={handleBackToMy} enabled={!selectedPlaylist} />
       <View
         style={[{ flex: 1, overflow: 'hidden' }, selectedPlaylist ? { opacity: 0 } : null]}
         pointerEvents={selectedPlaylist ? 'none' : 'auto'}

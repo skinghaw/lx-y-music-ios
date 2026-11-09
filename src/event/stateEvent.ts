@@ -145,6 +145,18 @@ export class StateEvent extends Event {
     this.emit('mylistToggled', id)
   }
 
+  /**
+   * 「把这个歌单滚到正在播放的那首」。
+   *
+   * 为什么不能复用 mylistToggled：`setActiveList` 在 id 没变时会**直接 return**
+   * （不广播事件），而用户「点开正在播放的那首所在的歌单」时往往点的就是当前
+   * 已选中的那张——事件根本不会发出，所以连点很多次都没反应。
+   * 定位请求必须与「切换列表」解耦，单独发一条。
+   */
+  mylistJumpToPlaying(id: string) {
+    this.emit('mylistJumpToPlaying', id)
+  }
+
   fetchingListStatusUpdated(fetchingListStatus: ListState['fetchingListStatus']) {
     this.emit('fetchingListStatusUpdated', fetchingListStatus)
   }

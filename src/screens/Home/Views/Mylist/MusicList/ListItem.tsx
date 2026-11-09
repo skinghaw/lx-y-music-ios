@@ -164,11 +164,13 @@ export default memo(
           ...styles.listItem,
           width: rowInfo.rowWidth,
           height: ITEM_HEIGHT,
-          // 正在播放的行给一层淡主色底：列表里一眼能定位到「就是这首」，
-          // 与选中态（更深的 hover 色）区分开。
+          // 正在播放的行：淡主题色底 + 主题色歌名（与在线列表 OnlineList/ListItem 完全一致）。
+          // 之前这里用了 c-primary-alpha-100（0.9 不透明的主色）——整行像被刷了一块绿漆，
+          // 用户实测「颜色太重」；封面模式下还叠了一个小圆标，也被评价「小图标不好看」。
+          // 现在统一成一处视觉：只留淡底 + 歌名高亮；多选态用更浓一档的 active 色区分。
           backgroundColor: isSelected
-            ? theme['c-primary-background-hover']
-            : active ? theme['c-primary-alpha-100'] : 'rgba(0,0,0,0)',
+            ? theme['c-primary-background-active']
+            : active ? theme['c-primary-background-hover'] : 'rgba(0,0,0,0)',
           // 放不出来的歌比「音源不支持」更淡：0.38 vs 0.5，一眼能区分
           opacity: failedToPlay ? 0.38 : isSupported ? 1 : 0.5,
         }}
@@ -186,17 +188,7 @@ export default memo(
 
           <View style={showCover ? styles.sn : styles.snIndex}>
             {showCover ? (
-              <View>
-                <Image url={coverUrl} style={styles.albumArt} />
-                {/* 封面模式下也要能看出哪首在播：左下角贴一个小播放动画徽标 */}
-                {active
-                  ? (
-                    <View style={[styles.playingBadge, { backgroundColor: theme['c-primary'] }]}>
-                      <PlayingIcon color={theme['c-primary-font']} />
-                    </View>
-                    )
-                  : null}
-              </View>
+              <Image url={coverUrl} style={styles.albumArt} />
             ) : active ? (
               <PlayingIcon />
             ) : (
@@ -299,16 +291,6 @@ const styles = createStyle({
     width: 54,
     height: 54,
     borderRadius: designRadius.md,
-  },
-  playingBadge: {
-    position: 'absolute',
-    left: 2,
-    bottom: 2,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   itemInfo: {
     flexGrow: 1,

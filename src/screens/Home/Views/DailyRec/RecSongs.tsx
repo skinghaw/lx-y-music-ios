@@ -53,6 +53,20 @@ export default memo(({ header, isStylized, stylizedSelection }: RecSongsProps) =
     }
   }, [])
 
+  // 进入每日推荐时，如果正在播放的就是这里面的歌，自动滚到它附近。
+  // 与「我的 → 点开正在播放的歌单」同一诉求：用户希望打开任何含当前曲目的列表，
+  // 都能一眼看到那首在播的歌。只在本页做一次（jumpedRef），不做持续跟随。
+  const jumpedToPlayingRef = useRef(false)
+  useEffect(() => {
+    if (jumpedToPlayingRef.current || !playerMusicInfo.id) return
+    const list = listRef.current?.getList() ?? []
+    if (!list.length) return
+    const target = list.find((item) => item.id === playerMusicInfo.id)
+    jumpedToPlayingRef.current = true
+    if (!target) return
+    requestAnimationFrame(() => { listRef.current?.scrollToInfo(target) })
+  }, [playerMusicInfo.id, isLoading])
+
   useEffect(() => {
     if (!cookie) {
       if (isLoading) {

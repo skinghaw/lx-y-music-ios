@@ -1,6 +1,7 @@
 import musicSdk from '@/utils/musicSdk'
 import { getListMusics, updateListMusics } from '@/core/list'
 import { toast } from '@/utils/tools'
+import { fetchQualityTypes, mergeQualityTypes, type QualityTypes } from './qualityDetail'
 
 /**
  * 「刷新歌曲信息」——按歌名 + 歌手回到**原平台**重新搜一次，把缺失的元信息补回来。
@@ -91,6 +92,7 @@ const searchOnSource = async(source: string, name: string, singer: string): Prom
 const mergeMeta = (
   origin: LX.Music.MusicInfo,
   found: LX.Music.MusicInfoOnline,
+  qualityTypes: QualityTypes | null,
 ): LX.Music.MusicInfo | null => {
   const originMeta = (origin.meta ?? {}) as any
   const foundMeta = (found.meta ?? {}) as any
@@ -117,13 +119,16 @@ const mergeMeta = (
     changed = true
   }
 
-  // 音质档位：空表才补（有表就以歌单里的为准，避免把用户已知的档位改小）
+  // 音质档位：空表才补（有表就以歌单里的为准，避免把用户已知的档位改小）。
+  // 先看搜索结果自带的（酷狗/网易云搜索会带），没有再走平台的音质明细接口
+  // ——QQ 音乐的搜索**完全不返回**音质信息，只有明细接口才有。
   const originQualitys = originMeta._qualitys
   const hasQuality = originQualitys && Object.keys(originQualitys).length > 0
-  if (!hasQuality && foundMeta._qualitys && Object.keys(foundMeta._qualitys).length > 0) {
-    nextMeta._qualitys = { ...foundMeta._qualitys }
-    nextMeta.qualitys = Array.isArray(foundMeta.qualitys) ? [...foundMeta.qualitys] : []
-    changed = true
+  if (!hasQuality) {
+    const fromSearch = foundMeta._qualitys && Object.keys(foundMeta._qualitys).length > 0
+      ? { types: Array.isArray(foundMeta.qualitys) ? foundMeta.qualitys : [], _types: foundMeta._qualitys }
+      : null
+    if (mergeQualityTypes(nextMeta, fromSearch ?? qualityTypes)) changed = true
   }
 
   // 时长：缺失或为 0 才补（时长影响跨平台匹配精度）
@@ -180,7 +185,11 @@ export const refreshMusicInfoList = async(
           }
           // 45 分以下说明名字对不上（只有包含关系、歌手还冲突），宁可不动
           if (best && bestScore >= 45) {
-            const merged = mergeMeta(item, best)
+            // 搜索结果通常不带 QQ 的音质档位，再按平台明细接口查一次
+            const needQuality = !Object.keys(((item.meta as any)?._qualitys) ?? {}).length &&
+              !Object.keys(((best.meta as any)?._qualitys) ?? {}).length
+            const qualityTypes = needQuality ? await fetchQualityTypes(best) : null
+            const merged = mergeMeta(item, best, qualityTypes)
             if (merged) updates.push({ id: merged.id, musicInfo: merged })
           }
         }
