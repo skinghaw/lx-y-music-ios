@@ -11,6 +11,8 @@ import Pic from './Pic'
 // import ControlBtn from './ControlBtn'
 import Lyric from './Lyric'
 import Player from './Player'
+import PlayQualityPanel from '../components/PlayQualityPanel'
+import PlaySourcePanel from '../components/PlaySourcePanel'
 import { createStyle } from '@/utils/tools'
 import { marginLeftRaw } from './constant'
 import { useStatusbarHeight } from '@/store/common/hook'
@@ -94,6 +96,9 @@ export default memo(({ componentId }: { componentId: string }) => {
           <Lyric />
         </View>
       </View>
+      {/* 音质 / 换源面板：挂在本页根节点，铺满全屏（徽标点击 → 这里弹出） */}
+      <PlayQualityPanel />
+      <PlaySourcePanel />
     </PageContent>
   )
 })

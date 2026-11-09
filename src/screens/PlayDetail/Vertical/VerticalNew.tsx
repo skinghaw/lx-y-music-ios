@@ -12,6 +12,8 @@ import commonState, { type InitState as CommonState } from '@/store/common/state
 import { createStyle } from '@/utils/tools'
 import { useSettingValue } from '@/store/setting/hook'
 import PlayerPlaylist, { type PlayerPlaylistType } from '@/components/player/PlayerPlaylist.tsx'
+import PlayQualityPanel from '../components/PlayQualityPanel'
+import PlaySourcePanel from '../components/PlaySourcePanel'
 import { registerPager } from '@/utils/pagerScrollControl'
 import { scaleSizeW } from '@/utils/pixelRatio'
 import { useWindowSize } from '@/utils/hooks'
@@ -225,6 +227,10 @@ const VerticalNew = memo(({ componentId }: { componentId: string }) => {
         </View>
       </View>
       <PlayerPlaylist ref={playlistRef} />
+      {/* 音质 / 换源面板必须挂在屏幕根节点：它们用 absoluteFill 铺满全屏，
+          挂在 SongInfo 头部里只会铺满那一小块（徽标点击 → 这里弹出）。 */}
+      <PlayQualityPanel />
+      <PlaySourcePanel />
     </>
   )
 })

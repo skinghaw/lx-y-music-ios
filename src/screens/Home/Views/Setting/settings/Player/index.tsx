@@ -6,7 +6,7 @@ import Section from '../../components/Section'
 import IsSavePlayTime from './IsSavePlayTime'
 import IsAutoPlayOnStartup from './IsAutoPlayOnStartup'
 import IsAutoCleanPlayedList from './IsAutoCleanPlayedList'
-import IsAutoSkipOnError from './IsAutoSkipOnError'
+import FailoverPolicy from './FailoverPolicy'
 import IsHandleAudioFocus from './IsHandleAudioFocus'
 import IsEnableAudioOffload from './IsEnableAudioOffload'
 import IsEnableAudioPreload from './IsEnableAudioPreload'
@@ -51,7 +51,8 @@ export default memo(() => {
         : null}
       {/* 缓存策略：默认不缓存播放地址与歌词，拖进度条才存一次 */}
       <CachePolicy />
-      <IsAutoSkipOnError />
+      {/* 播放失败兜底：自动跳下一首开关 + 连续失败上限 + 单曲取链超时 */}
+      <FailoverPolicy />
       <IsSavePlayTime />
       <IsAutoPlayOnStartup />
       <IsAutoCleanPlayedList />

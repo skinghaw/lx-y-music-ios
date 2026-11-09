@@ -108,6 +108,15 @@ export class StateEvent extends Event {
     this.emit('playStateChanged', state)
   }
 
+  /**
+   * 当前**实际**播放音质变化（取链返回的真实档位，不是设置里的偏好）。
+   * 播放页音质徽标靠它刷新：换源 / 降级 / 手动切音质后都要跟着变。
+   * musicId 用于按歌校验（切歌瞬间 quality 还是上一首的残留值）。
+   */
+  playQualityChanged(quality: PlayerState['quality'], musicId: PlayerState['qualityMusicId']) {
+    this.emit('playQualityChanged', quality, musicId)
+  }
+
   playProgressChanged(progress: PlayerState['progress']) {
     this.emit('playProgressChanged', progress)
   }

@@ -22,6 +22,7 @@ import {
 } from './nativeFlac'
 import { onUnifiedPlayerEvent } from './engine'
 import playerState from '@/store/player/state'
+import playerActions from '@/store/player/action'
 // import { PlayerMusicInfo } from '@/store/modules/player/playInfo'
 
 
@@ -194,7 +195,10 @@ const playMusic = ((fn: (musicInfo: LX.Player.PlayMusic, url: string, time: numb
 })
 
 export const setResource = (musicInfo: LX.Player.PlayMusic, url: string, duration?: number, quality?: LX.Quality | null) => {
-  playerState.quality = quality ?? null
+  // 走 store action 而不是直接赋值：播放页徽标订阅了 playQualityChanged，
+  // 直接写 state.quality 不广播 → 换源降级后徽标还显示原来那一档。
+  // 带上歌曲 id：切歌瞬间徽标要能判断这份音质是不是当前这首歌的。
+  playerActions.setQuality(quality ?? null, musicInfo.id)
   playMusic(musicInfo, url, duration ?? 0, quality)
 }
 

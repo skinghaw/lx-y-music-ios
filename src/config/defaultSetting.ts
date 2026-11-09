@@ -106,6 +106,12 @@ const defaultSetting: LX.AppSetting = {
   'player.timeoutExitPlayed': true,
   'player.isAutoCleanPlayedList': false,
   'player.autoSkipOnError': true,
+  // 连续「播放失败 → 自动跳下一首」的上限（60s 窗口内）。0 = 不限制。
+  // 没网时避免一首接一首把整张歌单跳空（见 core/player/autoSkipGuard.ts）。
+  'player.failoverSkipLimit': 4,
+  // 单首歌曲「取播放地址」的总时长上限（秒）。到点按失败处理，交给换源 / 降音质 /
+  // 跳下一首 —— 旧实现没有任何总超时，个别歌会一直卡在「缓冲中」（见 core/player/player.ts）。
+  'player.playUrlTimeout': 30,
   // 播放失败时的自动切换策略（见 config/playStrategy.ts）。
   // 默认「自动切换音源」，与上游 allowToggleSource 恒为 true 的既有行为一致：
   // 老用户升级后不会突然失去「取不到地址就换平台」的能力。

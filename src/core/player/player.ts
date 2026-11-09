@@ -33,6 +33,9 @@ import { addDislikeInfo } from '@/core/dislikeList'
 import { getUnifiedPlaybackState } from '@/plugins/player/engine'
 import { markTimeoutExitInteraction } from './timeoutExit'
 import { filterList } from './utils'
+import { getQualityOverride, setQualityOverride } from './qualityOverride'
+import { notePlayFailure, resetPlayFailureGuard, shouldStopAutoSkip } from './autoSkipGuard'
+import playerActions from '@/store/player/action'
 
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
 
@@ -60,7 +63,9 @@ const createDelayNextTimeout = (delay: number) => {
     addDelayNextTimeout,
   }
 }
-const { addDelayNextTimeout, clearDelayNextTimeout } = createDelayNextTimeout(5000)
+// 取链彻底失败后的兜底跳歌延时。旧值 5000 太长（用户要的是「播不了赶紧下一首」），
+// 但也不能为 0：留一点时间让状态条刷新、避免连续失败的歌一瞬间连跳。
+const { addDelayNextTimeout, clearDelayNextTimeout } = createDelayNextTimeout(1500)
 const { addDelayNextTimeout: addLoadTimeout, clearDelayNextTimeout: clearLoadTimeout } = createDelayNextTimeout(100000)
 
 const createGettingUrlId = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
@@ -119,6 +124,54 @@ const diffCurrentMusicInfo = (curMusicInfo: LX.Music.MusicInfo | LX.Download.Lis
   return createGettingUrlId(curMusicInfo) != global.lx.gettingUrlId || curMusicInfo.id != playerState.playMusicInfo.musicInfo?.id || playerState.isPlay
 }
 
+// —— 取链硬上界 ——
+// 症状（2026-11-09 用户实测）：歌单里个别歌曲一直显示「缓冲中」，播放失败策略完全
+// 不生效，手动换源后立刻正常，日志里过很久才出现 ERROR。
+//
+// 原因：取播放地址这条链没有任何总时长约束。它内部会做「音质逐级降级 → 换源搜索
+// （findMusic 12s 上限）→ 逐个平台试（每个平台 15s HTTP 超时）」，最坏情况要好几分钟；
+// 而这段时间里既没有 error 事件、也没有任何状态推进 —— UI 就停在「缓冲中」，
+// 失败策略（只在 error 回调里执行）根本没机会跑。用户手动换源之所以能救回来，
+// 是因为那条路径绕过了整条自动链。
+//
+// 所以给整条链加一个硬上界：到点就按失败处理（reject），让 controller 的
+// 「降音质 / 换源 / 跳下一首」兜底立即接管。默认 30s 可在设置里调。
+const PLAY_URL_TIMEOUT_DEFAULT_SEC = 30
+const PLAY_URL_TIMEOUT_MIN_SEC = 8
+const getPlayUrlTimeoutMs = () => {
+  const sec = Number(settingState.setting['player.playUrlTimeout'])
+  const safeSec = Number.isFinite(sec) && sec > 0 ? sec : PLAY_URL_TIMEOUT_DEFAULT_SEC
+  return Math.max(PLAY_URL_TIMEOUT_MIN_SEC, safeSec) * 1000
+}
+
+const withPlayUrlDeadline = async<T>(promise: Promise<T>, musicInfo: LX.Music.MusicInfo | LX.Download.ListItem): Promise<T> => {
+  const timeoutMs = getPlayUrlTimeoutMs()
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      // Release 的 console 会进系统日志：真机判断「取链卡死」的直接证据
+      console.log(`###LXPlayerGuard### 取播放地址超时（${timeoutMs}ms），交给失败策略：${musicInfo.id}`)
+      reject(new Error(global.i18n.t('player__get_url_timeout')))
+    }, timeoutMs)
+    promise.then(
+      (value) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (err) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}
+
 let cancelDelayRetry: (() => void) | null = null
 const delayRetry = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh = false): Promise<PlayUrlInfo | null> => {
   // if (cancelDelayRetry) cancelDelayRetry()
@@ -156,16 +209,21 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   // 下次播放就不必再从失败的平台重来一遍。
   let toggledTarget: LX.Music.MusicInfoOnline | null = null
 
-  return (toggleMusicInfo ? getMusicUrlInfo({
+  // 单曲音质覆盖（播放页点音质徽标切换）优先于全局设置：否则下一次刷新 URL
+  // （看门狗重取 / 换源 / 降级重试）会被全局值覆盖回去，用户刚选的音质白选。
+  // 显式传入的 quality（降级重试）优先级最高，不能被覆盖。
+  const effectiveQuality = quality ?? getQualityOverride(musicInfo.id) ?? undefined
+
+  const requestUrl = (toggleMusicInfo ? getMusicUrlInfo({
     musicInfo: toggleMusicInfo,
     isRefresh,
-    quality,
+    quality: effectiveQuality,
     allowToggleSource: false,
   }) : Promise.reject(new Error('not found'))).catch(async() => {
     return getMusicUrlInfo({
       musicInfo,
       isRefresh,
-      quality,
+      quality: effectiveQuality,
       allowToggleSource,
       onToggleSource(_mInfo) {
         if (diffCurrentMusicInfo(musicInfo)) return
@@ -189,10 +247,16 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
 
     if (err.message == requestMsg.tooManyRequests) return delayRetry(musicInfo, isRefresh)
 
+    // 超时直接上抛，不再「再试一次整条链」：那等于把 30s 翻倍，用户看到的就是
+    // 「一直在缓冲」。重试交给 controller 的策略机（降音质 / 换源 / 跳歌）。
+    if (err.message === global.i18n.t('player__get_url_timeout')) throw err
+
     if (!isRetryed) return getMusicPlayUrl(musicInfo, isRefresh, true, quality)
 
     throw err
   })
+
+  return withPlayUrlDeadline(requestUrl, musicInfo)
 }
 
 // 启动恢复的一次性 seek 时间：handleRestorePlay 写入、setMusicUrl 消费后即清。
@@ -209,15 +273,28 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
 let pendingRestoreSeek: { key: string, time: number } | null = null
 export const isPendingRestorePlay = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem | null | undefined) =>
   musicInfo != null && pendingRestoreSeek != null && pendingRestoreSeek.key === createGettingUrlId(musicInfo)
-export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh?: boolean, quality?: LX.Quality) => {
+/**
+ * 取播放地址并起播。
+ * @param force 强制重取：跳过「闸门压着这首歌就先别动」的早退判断。
+ *   加载看门狗 / 手动切音质 / 手动换源必须用它 —— 否则一次没 settle 的请求会把
+ *   这首歌永久锁在「不能重新取 URL」的状态，看门狗每 20s 的重试全被自己挡掉。
+ */
+export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh?: boolean, quality?: LX.Quality, force = false) => {
   // addLoadTimeout()
   // 同一首歌：闸门正压着这首歌（URL 请求可能挂起）时只有**超时**才放行重试 ——
   // 否则这首歌会被永久锁在「不能重新取 URL」的状态（loading 看门狗的 refresh 也会被挡掉）；
   // 其余情况维持旧语义（无事可做直接早退，不会凭空重新起播）。
-  if (!diffCurrentMusicInfo(musicInfo)) {
+  if (!force && !diffCurrentMusicInfo(musicInfo)) {
     const gateValue = global.lx.gettingUrlId
     const gateHoldsThisSong = gateValue != '' && gateValue == createGettingUrlId(musicInfo)
     if (!gateHoldsThisSong || isGettingUrlIdGateActive()) return
+  }
+  if (force) {
+    // 强制路径要显式放开闸门：否则后续 controller 仍在丢弃引擎事件
+    // （卡片冻结 / 自动下一首停摆都源于此），本次加载也不会被 finally 正确清理。
+    global.lx.gettingUrlId = ''
+    gettingUrlIdSetAt = 0
+    loggedStaleGateValue = null
   }
   if (cancelDelayRetry) cancelDelayRetry()
   global.lx.gettingUrlId = createGettingUrlId(musicInfo)
@@ -249,7 +326,14 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   }).catch((err: any) => {
     setStatusText(err.message as string)
     global.app_event.error()
-    addDelayNextTimeout()
+    // 走到这里说明「音质降级 + 换源」都已在取链层试过（见 core/music/utils.ts 的
+    // fallback 链与 getOtherSource），剩下的唯一动作就是兜底跳下一首 —— 不能停播。
+    notePlayFailure()
+    if (shouldStopAutoSkip()) {
+      console.log('###LXPlayerGuard### 连续取链失败达到上限，停止自动跳歌')
+      return
+    }
+    if (settingState.setting['player.autoSkipOnError']) addDelayNextTimeout()
   }).finally(() => {
     // 用「歌曲 id」比较而不是对象引用：加载期间播放信息可能被同 id 的新对象换代
     // （列表更新 / 切源等），引用比较会失败 → gettingUrlId 永久残留 → controller 的
@@ -311,9 +395,12 @@ const handleRestorePlay = async(restorePlayInfo: LX.Player.SavedPlayInfo) => {
 }
 
 
-const debouncePlay = debounceBackgroundTimer((musicInfo: LX.Player.PlayMusic) => {
-  setMusicUrl(musicInfo)
-
+/**
+ * 拉取当前歌曲的封面与歌词（换歌 / 换源后都要重来一遍）。
+ * 从 debouncePlay 里抽出来，供「播放页手动换源」复用：换源后歌名相同但封面地址、
+ * 歌词可能来自另一个平台，不重取的话封面会留着上一个平台的图。
+ */
+const loadMusicExtras = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
   void getPicPath({ musicInfo, listId: playerState.playMusicInfo.listId }).then((url: string) => {
     if (
       musicInfo.id != playerState.playMusicInfo.musicInfo?.id ||
@@ -338,7 +425,56 @@ const debouncePlay = debounceBackgroundTimer((musicInfo: LX.Player.PlayMusic) =>
     if (musicInfo.id != playerState.playMusicInfo.musicInfo?.id) return
     setStatusText(global.i18n.t('lyric__load_error'))
   })
+}
+
+const debouncePlay = debounceBackgroundTimer((musicInfo: LX.Player.PlayMusic) => {
+  setMusicUrl(musicInfo)
+  loadMusicExtras(musicInfo)
 }, 200)
+
+/**
+ * 播放页手动换源：把当前播放的这首歌换成用户选中的另一平台版本，并立即重取地址。
+ *
+ * 与「自动换源」的区别：自动换源是取链失败时的内部行为（结果写回 toggleMusicInfo，
+ * 歌曲本身仍挂在原平台）；手动换源是用户的明确选择，所以同样写回歌单
+ * （下次播放直接走这个平台），但**不换歌单里的位置**，当前进度也保留
+ * （setMusicUrl 走 isRefresh，会取 getPosition()）。
+ */
+export const switchCurrentMusicSource = (toggled: LX.Music.MusicInfoOnline) => {
+  const cur = playerState.playMusicInfo.musicInfo
+  // 下载任务 / 本地文件没有「平台」可换
+  if (!cur || 'progress' in cur) return
+  const origin = cur
+  const next = {
+    ...origin,
+    meta: { ...origin.meta, toggleMusicInfo: toggled },
+  } as LX.Music.MusicInfo
+  void writeBackToggleSource(origin, toggled)
+  // 直接走 action 而不是 core/player/playInfo 的 setPlayMusicInfo：后者会把进度清零，
+  // 换源时用户正听到一半，不应该跳回 0。
+  playerActions.setPlayMusicInfo(playerState.playMusicInfo.listId, next, playerState.playMusicInfo.isTempPlay)
+  // 与 core/player/playInfo 的 setPlayMusicInfo 保持同一套副作用：通知控制器重置恢复状态、
+  // 重新起预加载（否则换源后控制中心卡片仍挂着旧平台的元数据）
+  global.app_event.musicToggled()
+  resetPlayFailureGuard()
+  setMusicUrl(next, true, undefined, true)
+  loadMusicExtras(next)
+}
+
+/**
+ * 播放页手动切音质：只改当前这首歌（写入单曲覆盖表）并立即重取地址。
+ * @param actualQuality 已经按「这首歌支持哪些档位」校正过的档位
+ *   （调用方负责降级计算，见 PlayQualityPanel 的 resolveSupportedQuality）
+ */
+export const applyPlayQualityToCurrent = (actualQuality: LX.Quality) => {
+  const cur = playerState.playMusicInfo.musicInfo
+  if (!cur) return
+  const info = 'progress' in cur ? cur.metadata.musicInfo : cur
+  setQualityOverride(info.id, actualQuality)
+  resetPlayFailureGuard()
+  // isRefresh = true：保留当前播放位置，避免选个音质就从头上重新开始
+  setMusicUrl(cur, true, actualQuality, true)
+}
 
 // 处理音乐播放
 const handlePlay = async() => {
@@ -355,6 +491,9 @@ const handlePlay = async() => {
   }
 
   global.lx.isPlayedStop &&= false
+  // 用户主动起播：清掉「连续失败跳歌」计数，否则上一次断网攒下的失败次数
+  // 会让这次刚点开的歌在第一次失败时就被判定为「已经跳过太多首」而停下
+  resetPlayFailureGuard()
   resetRandomNextMusicInfo()
 
   if (global.lx.restorePlayInfo) {

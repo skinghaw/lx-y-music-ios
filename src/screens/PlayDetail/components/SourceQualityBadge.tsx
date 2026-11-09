@@ -1,9 +1,11 @@
 import { memo, useMemo } from 'react'
-import { View } from 'react-native'
-import { usePlayMusicInfo } from '@/store/player/hook'
+import { TouchableOpacity, View } from 'react-native'
+import { usePlayMusicInfo, useStreamQuality } from '@/store/player/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useI18n } from '@/lang'
 import { getPlayQuality } from '@/core/music/utils'
+import { getQualityOverride } from '@/core/player/qualityOverride'
+import { openPlayQualityPanel, openPlaySourcePanel } from '@/core/player/playPanels'
 import Badge, { type BadgeType } from '@/components/common/Badge'
 import { createStyle } from '@/utils/tools'
 
@@ -48,12 +50,18 @@ function getQualityBadge(quality: string, t: (k: string) => string): { label: st
   }
 }
 
-// inline = true 时用于「歌名同一行」的紧凑排布（iPad 横屏播放页头部），
-// 否则用于竖屏播放页歌名下方独立一行。
+/** 可点击的平台 / 音质徽标（2026-11-09 用户需求：点平台换源、点音质换音质）。
+ *
+ * 显示规则（音质）：
+ *   1. 单曲覆盖（播放页手动切过）> 实际取链返回的真实档位 > 按设置算出来的档位。
+ *      真实档位要按 musicId 比对 —— 切歌瞬间 store 里的值还是上一首的。
+ *   2. 平台徽标始终显示当前播放这首歌**实际所在平台**（换源后会变成新平台）。
+ */
 export default memo(({ inline = false }: { inline?: boolean }) => {
   const t = useI18n()
   const playMusicInfo = usePlayMusicInfo()
   const playQuality = useSettingValue('player.playQuality')
+  const streamQuality = useStreamQuality()
 
   const musicInfo = playMusicInfo.musicInfo
     ? 'progress' in playMusicInfo.musicInfo
@@ -61,24 +69,54 @@ export default memo(({ inline = false }: { inline?: boolean }) => {
       : playMusicInfo.musicInfo
     : null
 
-  const abbr = musicInfo ? (SOURCE_ABBR[musicInfo.source] ?? musicInfo.source.toUpperCase()) : ''
+  // 实际出声的平台：换过源（自动或手动）的歌曲 meta 里带着 toggleMusicInfo，
+  // 那时音频来自新平台，徽标必须跟着变 —— 否则用户切到 QQ 了还显示 KG。
+  const effectiveSource = (musicInfo?.meta as any)?.toggleMusicInfo?.source ?? musicInfo?.source ?? ''
+  const abbr = effectiveSource ? (SOURCE_ABBR[effectiveSource] ?? effectiveSource.toUpperCase()) : ''
+  // 本地文件没有「换源」「换音质」概念，徽标只做展示、不可点
+  const canToggle = !!musicInfo && musicInfo.source !== 'local'
 
   const qualityBadge = useMemo(() => {
     if (!musicInfo || musicInfo.source === 'local') return null
+    const override = getQualityOverride(musicInfo.id)
+    if (override) return getQualityBadge(override, t)
+    if (streamQuality.musicId === musicInfo.id && streamQuality.quality) {
+      return getQualityBadge(streamQuality.quality, t)
+    }
     try {
       const quality = getPlayQuality(playQuality as LX.Quality, musicInfo as LX.Music.MusicInfoOnline)
       return getQualityBadge(quality, t)
     } catch {
       return null
     }
-  }, [musicInfo, playQuality, t])
+  }, [musicInfo, playQuality, t, streamQuality])
 
   if (!musicInfo) return null
 
   return (
     <View style={inline ? styles.rowInline : styles.row}>
-      <Badge type="tertiary">{abbr}</Badge>
-      {qualityBadge ? <Badge type={qualityBadge.type}>{qualityBadge.label}</Badge> : null}
+      <TouchableOpacity
+        activeOpacity={0.6}
+        disabled={!canToggle}
+        onPress={openPlaySourcePanel}
+        style={styles.touch}
+        hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+      >
+        <Badge type="tertiary">{abbr}</Badge>
+      </TouchableOpacity>
+      {qualityBadge
+        ? (
+          <TouchableOpacity
+            activeOpacity={0.6}
+            disabled={!canToggle}
+            onPress={openPlayQualityPanel}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            style={styles.qualityTouch}
+          >
+            <Badge type={qualityBadge.type}>{qualityBadge.label}</Badge>
+          </TouchableOpacity>
+          )
+        : null}
     </View>
   )
 })
@@ -94,5 +132,14 @@ const styles = createStyle({
     alignItems: 'center',
     flexShrink: 0,
     marginLeft: 6,
+  },
+  qualityTouch: {
+    marginLeft: 2,
+  },
+  // 徽标本身只有 9pt 字高，可点区域靠内边距 + hitSlop 撑到 ~24pt，
+  // 否则在播放页想点中它得瞄半天（用户实测反馈的典型小控件问题）。
+  touch: {
+    paddingVertical: 3,
+    paddingHorizontal: 2,
   },
 })

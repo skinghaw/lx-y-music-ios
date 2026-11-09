@@ -46,6 +46,17 @@ export default {
     state.statusText = statusText
     global.state_event.playStateTextChanged(statusText)
   },
+  /**
+   * 当前实际播放音质（取链返回的真实档位）+ 它属于哪首歌。
+   * 以前是在 plugins/player/utils.ts 里直接赋值 `playerState.quality = xxx` ——
+   * 状态变了却没有广播，播放页徽标永远显示旧值（甚至被音源降级了也看不出来）。
+   */
+  setQuality(quality: LX.Quality | null, musicId: string | null = null) {
+    if (state.quality === quality && state.qualityMusicId === musicId) return
+    state.quality = quality
+    state.qualityMusicId = musicId
+    global.state_event.playQualityChanged(quality, musicId)
+  },
   setNowPlayTime(time: number) {
     state.progress.nowPlayTime = time
     state.progress.nowPlayTimeStr = formatPlayTime2(time)

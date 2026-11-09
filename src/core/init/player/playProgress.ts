@@ -524,7 +524,13 @@ export default () => {
     mediaBuffer.track = track
     mediaBuffer.timeout = BackgroundTimer.setTimeout(() => {
       mediaBuffer.timeout = null
-      if (track != playerState.musicInfo.id || !playerState.isPlay) return
+      // ⚠️ 判定用 isBufferingHold（引擎真在缓冲）而不是 playerState.isPlay：
+      // controller 收到 buffering 会发 app_event.pause() → isPlay 立刻变 false，
+      // 旧判定于是把这个看门狗**在第一次 tick 就自己关掉了** —— 更靠后的
+      // 「10 轮探测失败 → 跳下一首」永远走不到，表现就是用户实测的「一直缓冲中、
+      // 失败策略不生效」。用户手动暂停时 isBufferingHold 会被 paused 分支清掉，
+      // 所以这里仍然不会在暂停状态乱跳。
+      if (track != playerState.musicInfo.id || !isBufferingHold) return
       // seek 意图宽限期（10s）：高码率 FLAC 单次 seek 缓冲可达 5~8s，宽限期内绝不
       // 记录卡点/向前探测——探测会越过用户 seek 目标、并与出声回拉互相拉锯（回拉
       // 引发的新缓冲又被探测，永不收敛）。宽限后仍持续缓冲才按真卡死处理。
@@ -533,7 +539,7 @@ export default () => {
         return
       }
       void getPosition().then((currentTime) => {
-        if (track != playerState.musicInfo.id || !playerState.isPlay) return
+        if (track != playerState.musicInfo.id || !isBufferingHold) return
         mediaBuffer.playTime ??= currentTime
         // 记录卡点=一次新的恢复意图：刷新宽限/回拉的新鲜度基准，出声回拉据此放行
         lastSeekIntentAt = Date.now()
@@ -545,7 +551,7 @@ export default () => {
           return
         }
         void getDuration().then((duration) => {
-          if (track != playerState.musicInfo.id || !playerState.isPlay) return
+          if (track != playerState.musicInfo.id || !isBufferingHold) return
           const skipTime = getBufferRecoveryPosition(currentTime, duration || playerState.progress.maxPlayTime, 3 + Math.random() * 3)
           // 探测 seek：刷新宽限基准（探测后的新缓冲不再立刻被下一轮探测/回拉干扰），
           // 并清掉卡点记录——探测后的 playing 若还带着卡点，会被出声回拉拉回卡死区，

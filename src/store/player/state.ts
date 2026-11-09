@@ -26,6 +26,12 @@ export interface InitState {
    * 用于判断 seek 冻结同步逻辑仅对高码率音质（master / atmos / atmos_plus）生效。
    */
   quality: LX.Quality | null
+  /**
+   * 上面那个 quality 属于哪首歌。
+   * 切歌时 setResource 还没跑到，quality 仍是上一首的残留值；播放页徽标
+   * 必须按 id 比对，否则会在新歌加载期间显示上一首的音质。
+   */
+  qualityMusicId: string | null
 
   playedList: LX.Player.PlayMusicInfo[]
   tempPlayList: LX.Player.PlayMusicInfo[]
@@ -74,6 +80,7 @@ const state: InitState = {
   playRate: 1,
   statusText: '',
   quality: null,
+  qualityMusicId: null,
   loadErrorPicUrl: '',
 
   playedList: [],
