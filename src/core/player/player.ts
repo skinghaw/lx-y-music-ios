@@ -124,6 +124,20 @@ const diffCurrentMusicInfo = (curMusicInfo: LX.Music.MusicInfo | LX.Download.Lis
   return createGettingUrlId(curMusicInfo) != global.lx.gettingUrlId || curMusicInfo.id != playerState.playMusicInfo.musicInfo?.id || playerState.isPlay
 }
 
+/**
+ * 这次取链的结果是否已经过期（别的歌开始了 / 已被新一轮取链顶掉）。
+ *
+ * 与 diffCurrentMusicInfo 的关键区别：**不看 `playerState.isPlay`**。
+ * 后者把「正在播放」也算成「已更改」，导致「播放中刷新同一个 URL」拿到的结果
+ * 会在 then 里被当成过期直接丢掉 —— 具体表现就是用户点播放页的音质徽标切档、
+ * 或在播放中点换源，地址其实取回来了却什么也没发生（状态条卡在「歌曲链接获取中」）；
+ * 自动换源的写回（onToggleSource → writeBackToggleSource）也因此永远不触发，
+ * 于是每次重播都要重新换一次源。
+ */
+const isStaleMusicLoad = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem): boolean =>
+  createGettingUrlId(musicInfo) != global.lx.gettingUrlId ||
+  musicInfo.id != playerState.playMusicInfo.musicInfo?.id
+
 // —— 取链硬上界 ——
 // 症状（2026-11-09 用户实测）：歌单里个别歌曲一直显示「缓冲中」，播放失败策略完全
 // 不生效，手动换源后立刻正常，日志里过很久才出现 ERROR。
@@ -226,13 +240,13 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
       quality: effectiveQuality,
       allowToggleSource,
       onToggleSource(_mInfo) {
-        if (diffCurrentMusicInfo(musicInfo)) return
+        if (isStaleMusicLoad(musicInfo)) return
         if (_mInfo) toggledTarget = _mInfo
         setStatusText(global.i18n.t('toggle_source_try'))
       },
     })
   }).then(url => {
-    if (global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) return null
+    if (global.lx.isPlayedStop || isStaleMusicLoad(musicInfo)) return null
 
     if (toggledTarget) {
       const origin = 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
@@ -242,7 +256,7 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   }).catch(async err => {
     // console.log('err', err.message)
     if (global.lx.isPlayedStop ||
-      diffCurrentMusicInfo(musicInfo) ||
+      isStaleMusicLoad(musicInfo) ||
       err.message == requestMsg.cancelRequest) return null
 
     if (err.message == requestMsg.tooManyRequests) return delayRetry(musicInfo, isRefresh)
