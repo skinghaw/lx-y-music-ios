@@ -1,4 +1,5 @@
 import {
+  DEFAULT_FAILOVER_CHAIN,
   DEFAULT_PLATFORM_PRIORITY,
   DEFAULT_SOURCE_ORDER,
   type PlayStrategy,
@@ -112,10 +113,17 @@ const defaultSetting: LX.AppSetting = {
   // 单首歌曲「取播放地址」的总时长上限（秒）。到点按失败处理，交给换源 / 降音质 /
   // 跳下一首 —— 旧实现没有任何总超时，个别歌会一直卡在「缓冲中」（见 core/player/player.ts）。
   'player.playUrlTimeout': 30,
+  // 失败处理链**每一步**的等待时长（秒）：动作下发后这么久还没出声，就判定这一步失败、
+  // 进入链里的下一步。最后一步（下一首）走完仍失败才会标记灰色并跳歌。
+  'player.failoverStepTimeout': 12,
   // 播放失败时的自动切换策略（见 config/playStrategy.ts）。
   // 默认「自动切换音源」，与上游 allowToggleSource 恒为 true 的既有行为一致：
   // 老用户升级后不会突然失去「取不到地址就换平台」的能力。
   'player.playStrategy': 'toggleSource' as PlayStrategy,
+  // 失败处理链的**执行顺序**（数组顺序即尝试顺序，元素见 FailoverStep）。
+  // 用户可在「设置 → 播放设置 → 播放失败时处理策略」里上移/下移/删掉某一步。
+  // 默认：先换源 → 再降音质 → 最后下一首。
+  'player.failoverChain': [...DEFAULT_FAILOVER_CHAIN],
   // 缓存策略：默认不缓存音频地址与歌词（只在你拖进度条时把当前地址存一次），
   // 避免大量缓存条目挤占存储、也和「换源结果写回歌单」那套数据互不干扰
   'player.cacheMusicUrl': false,

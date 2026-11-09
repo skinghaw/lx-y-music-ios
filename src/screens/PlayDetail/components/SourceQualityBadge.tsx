@@ -57,7 +57,7 @@ function getQualityBadge(quality: string, t: (k: string) => string): { label: st
  *      真实档位要按 musicId 比对 —— 切歌瞬间 store 里的值还是上一首的。
  *   2. 平台徽标始终显示当前播放这首歌**实际所在平台**（换源后会变成新平台）。
  */
-export default memo(({ inline = false }: { inline?: boolean }) => {
+export default memo(({ inline = false, vertical = false }: { inline?: boolean, vertical?: boolean }) => {
   const t = useI18n()
   const playMusicInfo = usePlayMusicInfo()
   const playQuality = useSettingValue('player.playQuality')
@@ -94,7 +94,7 @@ export default memo(({ inline = false }: { inline?: boolean }) => {
   if (!musicInfo) return null
 
   return (
-    <View style={inline ? styles.rowInline : styles.row}>
+    <View style={vertical ? styles.col : inline ? styles.rowInline : styles.row}>
       <TouchableOpacity
         activeOpacity={0.6}
         disabled={!canToggle}
@@ -111,7 +111,7 @@ export default memo(({ inline = false }: { inline?: boolean }) => {
             disabled={!canToggle}
             onPress={openPlayQualityPanel}
             hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-            style={styles.qualityTouch}
+            style={vertical ? styles.qualityTouchCol : styles.qualityTouch}
           >
             <Badge type={qualityBadge.type}>{qualityBadge.label}</Badge>
           </TouchableOpacity>
@@ -133,8 +133,18 @@ const styles = createStyle({
     flexShrink: 0,
     marginLeft: 6,
   },
+  // 竖向排列（iPad 横屏：贴在播放按钮左侧）。右对齐让两个徽标的右边缘齐平，
+  // 与右边那一列按钮的左边缘形成一条竖直参考线。
+  col: {
+    flexDirection: 'column',
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
   qualityTouch: {
     marginLeft: 2,
+  },
+  qualityTouchCol: {
+    marginTop: 5,
   },
   // 徽标本身只有 9pt 字高，可点区域靠内边距 + hitSlop 撑到 ~24pt，
   // 否则在播放页想点中它得瞄半天（用户实测反馈的典型小控件问题）。

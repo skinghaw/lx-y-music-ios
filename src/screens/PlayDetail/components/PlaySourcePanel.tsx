@@ -199,6 +199,11 @@ export default memo(() => {
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
+              // flexGrow: 0 —— 横向 ScrollView 默认会吃掉父容器的剩余高度，
+              // 而它的 contentContainer 默认 alignItems 是 stretch，于是每个
+              // 平台胶囊被纵向拉成一根「大矩形」（用户实测截图：70×180 的红块）。
+              // 这里两层都要收：ScrollView 不参与纵向伸展 + 胶囊自身居中。
+              style={styles.sourceScroll}
               contentContainerStyle={styles.sourceRow}
               keyboardShouldPersistTaps="always"
             >
@@ -268,13 +273,20 @@ const styles = createStyle({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  sourceScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+    flexBasis: 'auto',
+  },
   sourceRow: {
     paddingHorizontal: designSpacing.md,
     paddingBottom: designSpacing.sm,
+    alignItems: 'center',
   },
   sourceChip: {
+    height: 32,
     paddingHorizontal: designSpacing.sm,
-    paddingVertical: 6,
+    justifyContent: 'center',
     borderRadius: designRadius.pill,
     marginRight: designSpacing.xs,
   },

@@ -12,6 +12,8 @@ import { startPreload, stopPreload } from '@/core/player/preload'
 import { savePlayInfo } from '@/utils/data'
 import { notePlayFailure, resetPlayFailureGuard, shouldStopAutoSkip } from '@/core/player/autoSkipGuard'
 import { getTargetPlayQuality } from '@/core/player/qualityOverride'
+import { markUnplayable, clearUnplayable } from '@/core/player/unplayable'
+import { normalizeFailoverChain } from '@/config/playStrategy'
 import { getPositionStamped, elapsedSnapshotFields, isEmpty, setStop } from './utils'
 import { getNativeFlacTrackId, setNativeFlacRate, setNativeFlacVolume } from './nativeFlac'
 import { initUnifiedPlayerEngine, onUnifiedPlayerEvent } from './engine'
@@ -38,11 +40,12 @@ export const initUnifiedPlayerController = () => {
   if (isInitialized) return
   initUnifiedPlayerEngine()
 
-  let retryNum = 0
   let loadingTimeout: number | null = null
   let delayNextTimeout: number | null = null
-  // 加载看门狗走到的阶段：0=第一次（重取地址）1=第二次（跳歌）
-  let loadingStage = 0
+  // 失败链游标：0 = 还没做过任何恢复动作。切歌/成功出声时归零。
+  let chainIndex = 0
+  // 本轮步骤是否已「因为取链还在跑」延长过一次（避免把正在换源的请求打断）
+  let stepExtended = false
 
 
   const clearLoadingTimeout = () => {
@@ -51,9 +54,72 @@ export const initUnifiedPlayerController = () => {
     loadingTimeout = null
   }
 
-  // 单轮看门狗时长。取链本身有 30s 硬上界（core/player/player.ts 的
-  // withPlayUrlDeadline），这里只管「地址拿到了但一直没出声」的缓冲卡死。
-  const LOADING_WATCHDOG_MS = 18000
+  // 每一步恢复动作的等待时长（默认 12s）。取链本身另有 30s 硬上界
+  // （core/player/player.ts 的 withPlayUrlDeadline），这里只管「动作下发后多久没出声
+  // 就算这一步失败、进入下一步」。
+  const STEP_TIMEOUT_DEFAULT_SEC = 12
+  const getStepTimeoutMs = () => {
+    const sec = Number(settingState.setting['player.failoverStepTimeout'])
+    const safeSec = Number.isFinite(sec) && sec >= 5 ? sec : STEP_TIMEOUT_DEFAULT_SEC
+    return safeSec * 1000
+  }
+
+  const getFailoverChain = () => normalizeFailoverChain(settingState.setting['player.failoverChain'])
+
+  /**
+   * 执行失败处理链的**下一步**（2026-11-09 用户需求：顺序要能自己调）。
+   *
+   * 返回 true  = 已下发一个恢复动作，调用方重新开始看门狗计时；
+   * 返回 false = 链已走完（或遇到 playNext），调用方进入终态兜底（标记 + 下一首）。
+   *
+   * 注意：换源本身在取链层完成（core/player/player.ts 的 allowToggleSource），
+   * 这里只负责「按用户排的顺序，决定下一个动作是什么」。
+   */
+  const runFailoverStep = (): boolean => {
+    const info = playerState.playMusicInfo.musicInfo
+    if (!info) return false
+    // 每进入新的一步，重新获得一次「因取链进行中而延长」的机会
+    stepExtended = false
+    const chain = getFailoverChain()
+
+    while (chainIndex < chain.length) {
+      const step = chain[chainIndex++]
+      switch (step) {
+        case 'playNext':
+          // 用户把「下一首」排在了某个位置：到这里就结束恢复尝试
+          return false
+        case 'switchSource': {
+          setStatusText(global.i18n.t('toggle_source_try'))
+          // force：闸门可能正压着这首歌（之前那次取链没 settle），不 force 会被挡掉
+          setMusicUrl(info, true, undefined, true)
+          return true
+        }
+        case 'lowerQuality': {
+          // 本地文件没有「音质档位」概念，跳过这一步继续看后面
+          if (!('source' in info) || info.source == 'local') break
+          const onlineInfo = info
+          const urlSourceInfo = (onlineInfo.meta.toggleMusicInfo ?? onlineInfo)
+          const lastQuality = getLastTryQuality(urlSourceInfo.id) ?? getLastTryQuality(onlineInfo.id)
+          const nextQuality = getNextTryQuality(
+            getTargetPlayQuality(onlineInfo.id),
+            urlSourceInfo,
+            lastQuality,
+          )
+          if (!nextQuality) break
+          if (lastQuality) {
+            void removeMusicUrl(urlSourceInfo, lastQuality).catch(() => {})
+            if (urlSourceInfo !== onlineInfo) {
+              void removeMusicUrl(onlineInfo as LX.Music.MusicInfo, lastQuality).catch(() => {})
+            }
+          }
+          setMusicUrl(onlineInfo, true, nextQuality)
+          setStatusText(global.i18n.t('player__refresh_url'))
+          return true
+        }
+      }
+    }
+    return false
+  }
 
   const startLoadingTimeout = () => {
     // 【对齐上游】autoSkipOnError 关闭时不启动加载超时看门狗（URL 失效不自动刷新/
@@ -70,18 +136,22 @@ export const initUnifiedPlayerController = () => {
       if (global.lx.isPlayedStop) return
       const info = playerState.playMusicInfo.musicInfo
       if (!info || !playerState.musicInfo.id) return
-      if (loadingStage === 0) {
-        loadingStage = 1
-        setStatusText(global.i18n.t('player__refresh_url'))
-        // force：闸门可能正压着这首歌（请求没 settle 时旧实现会把重取挡掉）
-        setMusicUrl(info, true, undefined, true)
+      // 换源 / 降音质刚刚下发、取链闸门仍在活跃（正在搜别的平台）时，给它跑完的机会：
+      // 只延长一次，且只在链的前两步。否则 12s 一到就把一次「本来能成功的换源」打断，
+      // 推到下一步甚至直接跳歌 —— 用户会感觉「换源根本没用」。
+      if (!stepExtended && chainIndex <= 1 && isGettingUrlIdGateActive()) {
+        stepExtended = true
         startLoadingTimeout()
         return
       }
-      // 第二轮仍无声音：不再等待，交给兜底跳歌（不是停止播放）
-      loadingStage = 0
+      stepExtended = false
+      // 还有下一步可走 → 下发动作并重新计时；链走完 → 兜底跳下一首
+      if (runFailoverStep()) {
+        startLoadingTimeout()
+        return
+      }
       failoverToNext('stuck-buffering')
-    }, LOADING_WATCHDOG_MS)
+    }, getStepTimeoutMs())
   }
 
   const clearDelayNextTimeout = () => {
@@ -91,15 +161,17 @@ export const initUnifiedPlayerController = () => {
   }
 
   /**
-   * 终态兜底：跳到下一首。
+   * 终态兜底：标记这一首播不出来，然后跳到下一首。
    *
    * 用户要求（2026-11-09）：能播就播，播不了就下一首 —— 切下一首是**兜底**，
-   * 不要让播放器停在「音频加载出错」上。所以这里默认就往下走，只有两种情况例外：
+   * 不要让播放器停在「音频加载出错」上。只有两种情况例外：
    *   ① 用户关掉了「播放失败时自动跳下一首」（明确的个人选择，尊重它）；
    *   ② 连续失败达到设置上限（没网时避免把整张歌单跳空，见 autoSkipGuard）。
    */
   const failoverToNext = (reason: string = 'error') => {
     setStatusText(global.i18n.t('player__error'))
+    // 在歌单里留下痕迹：这首歌所有平台/音质都失败了，列表把它画灰
+    markUnplayable(playerState.playMusicInfo.musicInfo?.id)
     notePlayFailure()
     if (shouldStopAutoSkip()) {
       // 连续失败过多：停在这里并给出明确状态，等用户处理网络 / 换源
@@ -121,8 +193,8 @@ export const initUnifiedPlayerController = () => {
   }
 
   const resetRecoveryState = () => {
-    retryNum = 0
-    loadingStage = 0
+    chainIndex = 0
+    stepExtended = false
     clearDelayNextTimeout()
     clearLoadingTimeout()
   }
@@ -130,49 +202,16 @@ export const initUnifiedPlayerController = () => {
   const handleControllerError = () => {
     if (!playerState.musicInfo.id) return
     clearLoadingTimeout()
-    loadingStage = 0
     if (global.lx.isPlayedStop) return
     if (!isEmpty()) void setStop()
 
-    // 【失败策略】由设置 → 播放设置里的「播放失败策略」决定（默认自动切换音源）：
-    //   playNext       → 直接进入终态（交给下面的兜底跳歌）
-    //   lowerQuality   → 只降音质重试，不刷新 URL、不换源
-    //   toggleSource   → 降音质 → 刷新一次 URL（换源已在取链层按「参与音源」顺序做过）
-    //   togglePlatform → 同上，但候选按「平台优先级」排序
-    //
-    // 注意执行顺序：**换源在取链层**（getMusicPlayUrl 的 allowToggleSource），
-    // 所以这里的「刷新一次 URL」实际是「把降音质后的地址重新取一次，顺带再换一次源」，
-    // 只做一次就够 —— 旧实现刷 2 次同一个失效地址，白等 30s 才跳歌。
-    const strategy = settingState.setting['player.playStrategy'] as string
-    if (strategy !== 'playNext' && playerState.playMusicInfo.musicInfo) {
-      const currentMusicInfo = playerState.playMusicInfo.musicInfo
-      // ① 高音质 URL 可能返回无法解码的加密内容，逐级降低音质重试（在线、非本地）
-      if ('source' in currentMusicInfo && currentMusicInfo.source != 'local') {
-        const onlineInfo = currentMusicInfo
-        const urlSourceInfo = (onlineInfo.meta.toggleMusicInfo ?? onlineInfo)
-        const lastQuality = getLastTryQuality(urlSourceInfo.id) ?? getLastTryQuality(currentMusicInfo.id)
-        const nextQuality = getNextTryQuality(getTargetPlayQuality(currentMusicInfo.id), urlSourceInfo, lastQuality)
-        if (nextQuality) {
-          if (lastQuality) {
-            void removeMusicUrl(urlSourceInfo, lastQuality).catch(() => {})
-            if (urlSourceInfo !== currentMusicInfo) void removeMusicUrl(currentMusicInfo as LX.Music.MusicInfo, lastQuality).catch(() => {})
-          }
-          setMusicUrl(currentMusicInfo, true, nextQuality)
-          setStatusText(global.i18n.t('player__refresh_url'))
-          return
-        }
-      }
-      // ② 再整体重取一次地址（换源 / 刷新都在取链层完成；lowerQuality 策略跳过这步，
-      //    用户要的就是「只降音质，不反复刷同一个失效地址」）
-      if (strategy !== 'lowerQuality' && retryNum < 1) {
-        retryNum++
-        setMusicUrl(currentMusicInfo, true, undefined, true)
-        setStatusText(global.i18n.t('player__refresh_url'))
-        return
-      }
+    // 引擎直接报错 → 立刻推进失败链（不必等看门狗到期）。
+    // 链的顺序由「设置 → 播放设置 → 播放失败时处理策略」决定，默认
+    // 换源 → 降音质 → 下一首；用户可自行上移/下移/删掉某一步。
+    if (runFailoverStep()) {
+      startLoadingTimeout()
+      return
     }
-
-    // ③ 全部失败：兜底跳下一首（不停止播放）
     failoverToNext('strategy-exhausted')
   }
   onUnifiedPlayerEvent(async(event) => {
@@ -206,8 +245,10 @@ export const initUnifiedPlayerController = () => {
             break
           case 'playing':
             clearLoadingTimeout()
-            loadingStage = 0
-            // 真的出声了：连续失败计数清零，恢复「失败就往下跳」的完整兜底预算
+            // 真的出声了：把这首歌的「无法播放」标记清掉（之前失败过，这次换源/降级成功了），
+            // 否则列表会一直把它画成灰色。
+            clearUnplayable(playerState.musicInfo.id)
+            // 连续失败计数清零，恢复「失败就往下跳」的完整兜底预算
             resetPlayFailureGuard()
             setStatusText('')
             if (event.driver == 'nativeFlac') {

@@ -26,7 +26,7 @@ import { requestMsg } from '@/utils/message'
 import { getRandom } from '@/utils/common'
 import { checkIgnoringBatteryOptimization, checkNotificationPermission, debounceBackgroundTimer } from '@/utils/tools'
 import { LIST_IDS } from '@/config/constant'
-import { isToggleStrategy } from '@/config/playStrategy'
+import { normalizeFailoverChain } from '@/config/playStrategy'
 import { writeBackToggleSource } from '@/core/music/toggleWriteBack'
 import { addListMusics, removeListMusics } from '@/core/list'
 import { addDislikeInfo } from '@/core/dislikeList'
@@ -214,10 +214,11 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   addLoadTimeout()
 
   // const type = getPlayType(settingState.setting['player.isPlayHighQuality'], musicInfo)
-  // 换源开关由「播放策略」决定：只有 toggleSource / togglePlatform 允许在取地址失败后
-  // 换到其它音源；lowerQuality / playNext 必须关掉，否则用户选择的策略形同虚设
-  // （上游把这个参数写死为 true，等于强制换源）。
-  const allowToggleSource = isToggleStrategy(settingState.setting['player.playStrategy'])
+  // 换源开关由「失败处理链」决定：链里有 switchSource 才允许在取地址失败后换到
+  // 其它音源。旧实现把策略写成 toggleSource/togglePlatform 两种，现在顺序表取代了
+  // 它（playStrategy 只保留「按哪张顺序表排候选」的作用）。
+  const failoverChain = normalizeFailoverChain(settingState.setting['player.failoverChain'])
+  const allowToggleSource = failoverChain.includes('switchSource')
   let toggleMusicInfo = ('progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo).meta.toggleMusicInfo
   // 本次取链实际换到的源（由 onToggleSource 回调给出）。取链成功后会写回歌单，
   // 下次播放就不必再从失败的平台重来一遍。

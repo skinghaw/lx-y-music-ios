@@ -1,5 +1,5 @@
 import { memo, useRef, useMemo, useCallback } from 'react'
-import { View, StyleSheet, TouchableOpacity } from 'react-native'
+import { View, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native'
 import { Icon } from '@/components/common/Icon'
 import { pop, navigations } from '@/navigation'
 import { useTheme } from '@/store/theme/hook'
@@ -26,6 +26,9 @@ const BACK_BTN_HIT_SLOP = {
 
 const Title = ({ componentId }: { componentId: string }) => {
   const theme = useTheme()
+  const { width: winWidth, height: winHeight } = useWindowDimensions()
+  // 与 ControlBtn 保持同一判定：只有 iPad 横屏（宽度够且高度也够）才把徽标移到按钮左侧
+  const isWideScreen = winWidth >= 700 && winHeight >= 600
   const playMusicInfo = usePlayMusicInfo()
   const musicInfo = playMusicInfo.musicInfo ? ('progress' in playMusicInfo.musicInfo ? playMusicInfo.musicInfo.metadata.musicInfo : playMusicInfo.musicInfo) : null
 
@@ -110,8 +113,9 @@ const Title = ({ componentId }: { componentId: string }) => {
               {musicInfo.name}
               {musicInfo.alias ? <Text color={theme['c-font-label']}> ({musicInfo.alias})</Text> : null}
             </Text>
-            {/* 平台 + 音质标签：与竖屏播放页一致，同一行紧凑展示（不占额外高度） */}
-            <SourceQualityBadge inline />
+            {/* 平台 + 音质标签：iPhone 横屏空间窄，仍挤在标题行；
+                iPad 横屏（宽 ≥ 700）已移到播放按钮左侧竖排，这里不再重复显示。 */}
+            {isWideScreen ? null : <SourceQualityBadge inline />}
           </View>
           {singerRender}
         </>

@@ -67,8 +67,17 @@ const invariants = (files) => {
     } else if (clearAt >= 0 && clearAt < guardAt) {
       reasons.push('startLoadingTimeout 在「已在计时」判断之前就 clear：等价于每次事件都重置计时')
     }
-    if (!watchdog.includes('loadingStage')) {
-      reasons.push('startLoadingTimeout 没有阶段机（重取地址 → 跳歌），只做刷新会永远停在缓冲')
+    // 2026-11-09：两阶段「重取地址 → 跳歌」升级为「按用户排序的失败链逐步推进」。
+    // 断言改为：看门狗必须调 runFailoverStep（有下一步就继续等），且整份 controller
+    // 必须有 failoverToNext（链走完兜底跳歌），否则会永远停在缓冲。
+    if (!watchdog.includes('runFailoverStep')) {
+      reasons.push('startLoadingTimeout 没有按失败链推进（runFailoverStep）：只会刷新同一个地址，永远停在缓冲')
+    }
+    if (!files.controller.includes('const failoverToNext =')) {
+      reasons.push('controller 缺少 failoverToNext：失败链走完后无法兜底跳下一首')
+    }
+    if (!files.controller.includes('normalizeFailoverChain')) {
+      reasons.push('controller 未使用 normalizeFailoverChain：失败步骤的顺序不可配置（用户要求可自行调整）')
     }
   }
 

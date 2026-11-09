@@ -4,6 +4,7 @@ import {
   DEFAULT_SOURCE_ORDER,
   isToggleStrategy,
   normalizeDisabledSources,
+  normalizeFailoverChain,
   normalizeSourceOrder,
 } from '@/config/playStrategy'
 
@@ -20,7 +21,12 @@ import {
  */
 export const sortOtherSourceByStrategy = <T extends { source: string }>(list: T[]): T[] => {
   const strategy = settingState.setting['player.playStrategy'] as string
-  if (!isToggleStrategy(strategy)) return list
+  // 2026-11-09 起「失败处理」改成有序步骤链（player.failoverChain）。链里只要有
+  // 「换源」这一步就必须按顺序表重排，哪怕旧策略值还停在 lowerQuality/playNext
+  // （老用户的持久化值），否则换源候选会按 findMusic 的内部顺序乱来。
+  const chainSwitch = normalizeFailoverChain(settingState.setting['player.failoverChain'])
+    .includes('switchSource')
+  if (!isToggleStrategy(strategy) && !chainSwitch) return list
 
   const isPlatform = strategy === 'togglePlatform'
   const order = normalizeSourceOrder(

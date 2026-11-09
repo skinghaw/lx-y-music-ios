@@ -36,6 +36,10 @@ const URL_TIMEOUT_OPTIONS = [
   { value: 45, labelKey: 'setting_play_url_timeout_45' },
 ]
 
+// 失败链每一步的等待时长。太短会导致「刚换源就判失败」，太长会让用户觉得卡住，
+// 默认 12s：一次换源搜索 + 起播通常 3~8s，留出余量。
+const STEP_TIMEOUT_OPTIONS = [8, 12, 18, 25]
+
 const OptionRow = ({ label, current, value, onChange }: {
   label: string
   current: number
@@ -58,8 +62,10 @@ export default memo(() => {
   const autoSkipOnError = useSettingValue('player.autoSkipOnError')
   const skipLimitValue = useSettingValue('player.failoverSkipLimit')
   const urlTimeoutValue = useSettingValue('player.playUrlTimeout')
+  const stepTimeoutValue = useSettingValue('player.failoverStepTimeout')
   const skipLimit = Number(skipLimitValue) || 0
   const urlTimeout = Number(urlTimeoutValue) || 30
+  const stepTimeout = Number(stepTimeoutValue) || 12
 
   return (
     <SubTitle title={t('setting_play_failover_title')}>
@@ -86,6 +92,24 @@ export default memo(() => {
       </View>
       <Text style={styles.tip} size={11} color={theme['c-font-label']}>
         {t('setting_play_failover_skip_limit_tip')}
+      </Text>
+
+      <Text style={styles.subTitle} size={13} color={theme['c-font']}>
+        {t('setting_play_failover_step_timeout')}
+      </Text>
+      <View style={styles.list}>
+        {STEP_TIMEOUT_OPTIONS.map(value => (
+          <OptionRow
+            key={value}
+            label={t('setting_play_step_timeout_seconds', { num: value })}
+            current={stepTimeout}
+            value={value}
+            onChange={(v) => { updateSetting({ 'player.failoverStepTimeout': v }) }}
+          />
+        ))}
+      </View>
+      <Text style={styles.tip} size={11} color={theme['c-font-label']}>
+        {t('setting_play_failover_step_timeout_tip')}
       </Text>
 
       <Text style={styles.subTitle} size={13} color={theme['c-font']}>

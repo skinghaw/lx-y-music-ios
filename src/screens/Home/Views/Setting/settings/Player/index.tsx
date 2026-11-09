@@ -28,7 +28,7 @@ export default memo(() => {
   return (
     <Section>
       <PlayHighQuality />
-      {/* 播放失败策略：4 选 1，选中项下方直接展示它用的那份顺序表 */}
+      {/* 播放失败处理：换源方式 + 可自行排序的失败步骤链（换源 / 降音质 / 下一首） */}
       <PlaybackStrategy />
       {strategy === 'toggleSource'
         ? (

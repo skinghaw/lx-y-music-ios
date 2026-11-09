@@ -255,6 +255,24 @@ const importPlayList = async(path: string) => {
 
       void handleImportListPart(configData.data)
       return true
+    case 'playlist': {
+      // 电脑版落雪「导出单个歌单」的原生格式：{ type:'playlist', data:{ id, name, list } }
+      // （用户从桌面版「我的歌单 → 导出」拿到的 .lxmc 就是它。）
+      // 语义要求：**只新增这一个歌单**，不覆盖收藏/历史/统计/设置 —— 所以不能走
+      // importBackupData，只能走单歌单导入通道。
+      const part = configData.data as { id?: string, name?: string, list?: LX.Music.MusicInfo[] } | undefined
+      if (!part || !Array.isArray(part.list)) {
+        showImportTip('playlist')
+        return true
+      }
+      void handleImportListPart({
+        id: part.id || `list_${Date.now()}`,
+        name: part.name || global.i18n.t('nav_love'),
+        list: filterMusicList(part.list.map((m) => toNewMusicInfo(m)) as LX.Music.MusicInfo[])
+          .map((m) => fixNewMusicInfoQuality(m)),
+      } as any)
+      return true
+    }
 
     default:
       showImportTip(configData.type)

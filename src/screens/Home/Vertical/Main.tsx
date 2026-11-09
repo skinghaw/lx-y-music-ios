@@ -202,12 +202,33 @@ const Main = () => {
   // 优先使用用户自定义的扁平顺序 navFlatOrder，否则回退 navOrder。
   const effectiveOrder = useMemo(() => getEffectiveFlatOrder(navFlatOrder, navOrder), [navFlatOrder, navOrder])
 
+  // 二级功能页的「临时纳入」集合（2026-11-09）。
+  //
+  // 背景：visibleNavs 同时决定 PagerView 的页面集，它受分组开关(navStatus)与 Cookie
+  // 就绪度(cookieOk)过滤。「我的」页里的平台歌单入口 / 推荐页的每日推荐卡片，点击时
+  // 目标 id 若不在这个集合里，旧实现会把 index 兜底成 0 → 界面跳回推荐页（用户看到的
+  // 「点 QQ 歌单自动切换到底栏推荐页」「点每日推荐没反应」）。iPad 横屏走的是
+  // Horizontal/Main 里另一套 switch，不依赖页面集，所以那边一直是正常的。
+  //
+  // 这里不改可见性规则（底栏 / 侧边栏 / 自定义排序仍按原规则），只在「用户明确点了
+  // 某个二级页」时把它临时补进页面集，保证一定能进去。
+  const [extraNavIds, setExtraNavIds] = useState<NAV_ID_Type[]>([])
+
   const visibleNavs = useMemo(() => {
-    return effectiveOrder.filter((id: NAV_ID_Type) => isMenuVisible(id, navStatus, cookieOk)).map((id: NAV_ID_Type) => {
-      const menuInfo = NAV_MENUS.find(menu => menu.id === id)
-      return menuInfo || { id, icon: 'unknown' }
-    })
-  }, [navStatus, effectiveOrder, cookieOk])
+    const base = effectiveOrder
+      .filter((id: NAV_ID_Type) => isMenuVisible(id, navStatus, cookieOk))
+      .map((id: NAV_ID_Type) => {
+        const menuInfo = NAV_MENUS.find(menu => menu.id === id)
+        return menuInfo || { id, icon: 'unknown' }
+      })
+    if (!extraNavIds.length) return base
+    const missing = extraNavIds.filter(id => !base.some(nav => nav.id === id))
+    if (!missing.length) return base
+    return [
+      ...base,
+      ...missing.map((id) => NAV_MENUS.find(menu => menu.id === id) || { id, icon: 'unknown' }),
+    ]
+  }, [navStatus, effectiveOrder, cookieOk, extraNavIds])
 
   const { viewMap, indexMap } = useMemo(() => {
     const viewMap: Partial<Record<NAV_ID_Type, number>> = {}
@@ -374,13 +395,22 @@ const Main = () => {
     // 播放历史是浮层，不是 PagerView 的页面；visibleNavs 变化时不要把它重置到第一页
     if (commonState.navActiveId === 'nav_play_history') return
     let index = viewMap[commonState.navActiveId]
-    if (index == null && visibleNavs.length > 0) {
-      index = 0
-      activeIndexRef.current = index
-      if (visibleNavs[0]) {
-        setNavActiveId(visibleNavs[0].id)
+    if (index == null) {
+      // 当前页是合法导航 id 却不在页面集里（分组开关关掉 / Cookie 未就绪）：
+      // 临时纳入，而不是把用户弹回第 0 页（推荐页）。
+      const currentId = commonState.navActiveId as NAV_ID_Type
+      if (NAV_MENUS.some(menu => menu.id === currentId)) {
+        setExtraNavIds((prev) => (prev.includes(currentId) ? prev : [...prev, currentId]))
+        return
       }
-    } else if (index != null) {
+      if (visibleNavs.length > 0) {
+        index = 0
+        activeIndexRef.current = index
+        if (visibleNavs[0]) {
+          setNavActiveId(visibleNavs[0].id)
+        }
+      }
+    } else {
       // 防御：索引必须在当前页面集范围内，避免对原生 pager 下发越界页码
       if (index >= visibleNavs.length) return
       activeIndexRef.current = index
@@ -412,6 +442,13 @@ const Main = () => {
       // 会触发 onPageSelected，进而把 navActiveId 又覆盖成我的列表。
       if (id === 'nav_play_history') return
       let index = viewMap[id]
+      if (index == null) {
+        // 目标页不在当前页面集（分组开关关掉了它 / Cookie 还没就绪 / 老配置缺项）：
+        // 不要退到第 0 页 —— 那正是「点平台歌单跳回推荐页」的成因。
+        // 把目标临时补进页面集，页面集变化会重建 PagerView 并按 navActiveId 落到该页。
+        setExtraNavIds((prev) => (prev.includes(id as NAV_ID_Type) ? prev : [...prev, id as NAV_ID_Type]))
+        return
+      }
       if (index == null && visibleNavs.length > 0) {
         index = 0
       }

@@ -306,6 +306,11 @@ export default memo(() => {
       return
     }
     setNavActiveId(nav)
+    // 与榜单卡片同样的处理：setNavActiveId 有同值短路，而 App 从后台恢复后
+    // PagerView 的原生落点可能已经回到第 0 页（推荐页）但 navActiveId 没变 ——
+    // 此时只调 setNavActiveId 会被短路，表现为「点每日推荐没反应」。
+    // forceSyncNavActiveId 不受同值短路影响，会要求 Main 真正下发一次 setPage。
+    forceSyncNavActiveId()
   }, [selectedSource, sourceLabel])
 
   // 大标题距状态栏的距离与底部 tab「歌单」页完全一致：

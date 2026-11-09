@@ -1,4 +1,4 @@
-import { memo, useRef } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { View, TouchableOpacity } from 'react-native'
 import { LIST_ITEM_HEIGHT } from '@/config/constant'
 import { Icon } from '@/components/common/Icon'
@@ -16,6 +16,7 @@ import { useIsWyLiked, useIsTxLiked, useIsKgLiked } from '@/store/user/hook'
 import { handleLikeMusic, handleTxLikeMusic, handleKgLikeMusic } from '@/components/OnlineList/listAction'
 import useCoverUrl from '@/utils/hooks/useCoverUrl'
 import { designRadius, designSpacing } from '@/theme/DesignTokens'
+import { isUnplayable, subscribeUnplayable } from '@/core/player/unplayable'
 
 export const ITEM_HEIGHT = scaleSizeH(LIST_ITEM_HEIGHT)
 
@@ -109,6 +110,14 @@ export default memo(
     const isSelected = selectedList.includes(item)
     const isSupported = useAssertApiSupport(item.source)
     const moreButtonRef = useRef<TouchableOpacity>(null)
+    // 这首歌是否「刚刚在所有平台/音质上都放不出来」（会话级标记）：
+    // 失败链走完会自动跳下一首，但列表里得留个痕迹，否则用户下次点它还是同样循环。
+    const [failedToPlay, setFailedToPlay] = useState(false)
+    useEffect(() => {
+      const sync = () => { setFailedToPlay(isUnplayable(item.id)) }
+      sync()
+      return subscribeUnplayable(sync)
+    }, [item.id])
 
     const isWyLiked = useIsWyLiked(meta.songId)
     const txSongId = meta.id
@@ -156,7 +165,8 @@ export default memo(
           width: rowInfo.rowWidth,
           height: ITEM_HEIGHT,
           backgroundColor: isSelected ? theme['c-primary-background-hover'] : 'rgba(0,0,0,0)',
-          opacity: isSupported ? 1 : 0.5,
+          // 放不出来的歌比「音源不支持」更淡：0.38 vs 0.5，一眼能区分
+          opacity: failedToPlay ? 0.38 : isSupported ? 1 : 0.5,
         }}
       >
         <TouchableOpacity
