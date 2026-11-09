@@ -108,7 +108,7 @@ const invariants = (files) => {
     if (!failover.includes('shouldStopAutoSkip')) reasons.push('failoverToNext 缺少连续失败上限保护（无网时会把整张歌单跳空）')
     if (!failover.includes('autoSkipOnError')) reasons.push('failoverToNext 忽略 autoSkipOnError 开关（用户关掉自动跳过也不生效）')
   }
-  if (!/failoverToNext\(/.test(files.controller.replace(/const failoverToNext[\s\S]*?\n  \}/, ''))) {
+  if (!/failoverToNext\(/.test(files.controller.replace(/const failoverToNext[\s\S]*?\n {2}\}/, ''))) {
     reasons.push('没有任何调用点调用 failoverToNext')
   }
   if (files.controller.includes('setTimeout(addDelayNextTimeout)')) {
@@ -183,7 +183,7 @@ const counterExamples = () => {
 
   // C4：终态停在错误上（不跳歌）
   check('C4 终态不跳歌', clone({
-    controller: realFiles.controller.replace(/\n      void playNext\(true\)\n/, '\n'),
+    controller: realFiles.controller.replace(/\n {6}void playNext\(true\)\n/, '\n'),
   }), '失败后停住，播放中断')
 
   // C5：音质默认改成「全部歌曲」
