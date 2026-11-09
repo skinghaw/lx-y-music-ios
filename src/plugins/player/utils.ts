@@ -200,6 +200,13 @@ export const setResource = (musicInfo: LX.Player.PlayMusic, url: string, duratio
   // 带上歌曲 id：切歌瞬间徽标要能判断这份音质是不是当前这首歌的。
   playerActions.setQuality(quality ?? null, musicInfo.id)
   playMusic(musicInfo, url, duration ?? 0, quality)
+  // 通知 controller「资源已经交给引擎了」。
+  // 【为什么要这个通知】起播失败的看门狗原先只在引擎发来 loading / buffering 事件时启动，
+  // 而这两类 trackPlayer 事件在换源闸门活跃期间会被 controller **整体丢弃** ——
+  // 于是「该平台没资源、URL 拿到了但放不出来」这种情况根本不会启动看门狗：
+  // 界面一直停在缓冲中，换源 / 降音质 / 跳下一首 / 画灰 全都轮不到。
+  // 改成由资源设置点直接起算，与引擎事件无关。
+  ;(global.lx as any).onPlayerResourceSet?.(musicInfo.id)
 }
 
 export const setPlay = async() => {

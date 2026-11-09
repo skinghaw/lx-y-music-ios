@@ -829,13 +829,16 @@ export default {
           id: String(p.tid),
           tid: p.tid,
           dirid: p.dirId,
-          name: p.name,
-          cover: p.logo || p.albumPicUrl || '',
-          songCount: p.songnum || 0,
+          // 字段名兼容：PlaylistFavRead 在不同版本 / 不同账号下返回的键不一致，
+          // 有时是 name，有时是 dirName / title。只取 p.name 会得到「有 2 个条目、
+          // 但名字和歌曲数全空」的歌单（用户实测反馈）。
+          name: p.name || p.dirName || p.dirname || p.title || '',
+          cover: p.logo || p.albumPicUrl || p.picUrl || p.cover || '',
+          songCount: p.songnum ?? p.songNum ?? p.songNum ?? 0,
           desc: '',
           isFavorites: false,
           isCollected: true,
-          nickname: p.nickname || '',
+          nickname: p.nickname || p.nick || '',
           createTime: p.createtime,
           updateTime: p.updateTime,
         })),

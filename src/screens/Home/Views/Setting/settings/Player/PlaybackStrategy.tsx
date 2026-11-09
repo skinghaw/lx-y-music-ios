@@ -1,8 +1,9 @@
-import { memo, useCallback, useMemo } from 'react'
-import { View, TouchableOpacity } from 'react-native'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { TouchableOpacity, View } from 'react-native'
 
 import CheckBox from '@/components/common/CheckBox'
 import Text from '@/components/common/Text'
+import { Icon } from '@/components/common/Icon'
 import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
@@ -19,14 +20,19 @@ import {
 import SubTitle from '../../components/SubTitle'
 
 /**
- * 播放失败处理（2026-11-09 用户需求：策略顺序要能自己调）。
+ * 播放失败处理（2026-11-09 用户需求：顺序要能自己调）。
  *
- * 旧版是「4 选 1」，用户只能挑一条路；实际听歌想要的是「先换平台 → 再降音质 →
- * 最后下一首」这种**顺序**。所以这里拆成两层：
- *   1) 换源方式：决定「换源」这一步按哪张顺序表排候选（参与音源 / 平台优先级）；
- *   2) 失败处理顺序：三步（换源 / 降音质 / 下一首）可上移、下移、删掉、加回。
+ * 两层：
+ *   1) 换源方式：决定「切换音源」这一步按哪张顺序表排候选（参与音源 / 平台优先级）；
+ *   2) 失败处理顺序：三步（换源 / 降音质 / 下一首）可上移、下移、取消勾选。
  *
- * 「播放下一首」不允许删除 —— 它是保底动作，删了会让播放器停在错误态。
+ * 交互与样式**沿用「参与自动换源的音源」那张表**（SourceOrderEditor）：
+ * 勾选框 + 名称 + 序号 + 左右箭头。之前自创的步骤卡片风格与设置页其它项不一致，
+ * 用户明确要求保持原版风格。
+ *
+ * 写设置的教训：必须**先更新本地 state 再写设置**。只靠 useSettingValue 回读驱动
+ * 重渲染，一旦写入路径没触发订阅（例如键不在 DEEP_KEYS 白名单里被静默丢弃），
+ * 点按钮就完全没反应 —— 用户说的「好像写死的逻辑」正是这种情况。
  */
 
 const STEP_LABEL_KEY: Record<FailoverStep, string> = {
@@ -44,43 +50,110 @@ export default memo(() => {
   const t = useI18n()
   const theme = useTheme()
   const strategy = useSettingValue('player.playStrategy') as PlayStrategy
-  const chainValue = useSettingValue('player.failoverChain')
-  const chain = useMemo(() => normalizeFailoverChain(chainValue), [chainValue])
-  const disabledSteps = useMemo(
-    () => FAILOVER_STEP_IDS.filter(step => !chain.includes(step)),
-    [chain],
-  )
+  const settingChain = useSettingValue('player.failoverChain')
+
+  const [chain, setChain] = useState<FailoverStep[]>(() => normalizeFailoverChain(settingChain))
+
+  // 外部变化（同步 / 其它入口）回灌；只有真的不同才覆盖，避免抖动
+  useEffect(() => {
+    const next = normalizeFailoverChain(settingChain)
+    setChain(prev => prev.join('|') === next.join('|') ? prev : next)
+  }, [settingChain])
 
   const writeChain = useCallback((next: FailoverStep[]) => {
+    setChain(next)
     updateSetting({ 'player.failoverChain': next })
   }, [])
 
-  const handleMove = useCallback((index: number, dir: -1 | 1) => {
-    const target = index + dir
+  const move = useCallback((index: number, delta: number) => {
+    const target = index + delta
     if (target < 0 || target >= chain.length) return
     const next = [...chain]
-    const [moved] = next.splice(index, 1)
-    if (!moved) return
-    next.splice(target, 0, moved)
+    next[index] = chain[target]
+    next[target] = chain[index]
     writeChain(next)
   }, [chain, writeChain])
 
-  const handleRemove = useCallback((index: number) => {
-    const step = chain[index]
-    // playNext 是保底动作，不允许删
-    if (!step || step === 'playNext') return
-    writeChain(chain.filter((_, i) => i !== index))
+  // 勾掉 = 这一步不参与（playNext 是保底，不允许取消）
+  const toggleStep = useCallback((step: FailoverStep) => {
+    if (step === 'playNext') return
+    if (chain.includes(step)) {
+      writeChain(chain.filter(item => item !== step))
+    } else {
+      const nextIndex = chain.indexOf('playNext')
+      const next = [...chain]
+      if (nextIndex < 0) next.push(step)
+      else next.splice(nextIndex, 0, step)
+      writeChain(next)
+    }
   }, [chain, writeChain])
 
-  const handleAdd = useCallback((step: FailoverStep) => {
-    if (chain.includes(step)) return
-    // 插到「下一首」之前：恢复动作应该在放弃之前执行
-    const nextIndex = chain.indexOf('playNext')
-    const next = [...chain]
-    if (nextIndex < 0) next.push(step)
-    else next.splice(nextIndex, 0, step)
-    writeChain(next)
-  }, [chain, writeChain])
+  // 列表展示全部三步（含未启用的），与「参与音源」那张表一致：
+  // 勾掉的行仍在列表里、只是变灰 —— 用户能看到「有这一步但没启用」。
+  const rows = useMemo(() => FAILOVER_STEP_IDS.map((step) => {
+    const enabled = chain.includes(step)
+    const index = chain.indexOf(step)
+    // 序号只对已启用的有意义；未启用显示为「-」
+    const label = enabled ? String(index + 1) : '-'
+    const isFirst = !enabled || index === 0
+    const isLast = !enabled || index === chain.length - 1
+    const locked = step === 'playNext'
+    return (
+      <View key={step} style={[styles.row, { borderColor: theme['c-primary-alpha-100'] }]}>
+        <TouchableOpacity
+          style={styles.checkArea}
+          activeOpacity={locked ? 1 : 0.7}
+          disabled={locked}
+          onPress={() => { toggleStep(step) }}
+        >
+          <View style={[
+            styles.checkbox,
+            { borderColor: enabled ? theme['c-primary'] : theme['c-550'] },
+            enabled ? { backgroundColor: theme['c-primary'] } : null,
+          ]}>
+            {enabled ? <Icon name="checkbox-marked" size={10} color={theme['c-primary-font']} /> : null}
+          </View>
+          <Text
+            numberOfLines={1}
+            size={14}
+            color={enabled ? theme['c-font'] : theme['c-font-label']}
+            style={styles.rowLabel}
+          >
+            {t(STEP_LABEL_KEY[step] as any)}
+          </Text>
+        </TouchableOpacity>
+        <Text size={12} color={theme['c-font-label']} style={styles.indexText}>{label}</Text>
+        <TouchableOpacity
+          activeOpacity={0.6}
+          disabled={isFirst}
+          onPress={() => { move(index, -1) }}
+          style={styles.arrowBtn}
+          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+        >
+          <Icon
+            name="chevron-left"
+            size={14}
+            color={isFirst ? theme['c-450'] : theme['c-primary']}
+            style={styles.arrowUp}
+          />
+        </TouchableOpacity>
+        <TouchableOpacity
+          activeOpacity={0.6}
+          disabled={isLast}
+          onPress={() => { move(index, 1) }}
+          style={styles.arrowBtn}
+          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+        >
+          <Icon
+            name="chevron-left"
+            size={14}
+            color={isLast ? theme['c-450'] : theme['c-primary']}
+            style={styles.arrowDown}
+          />
+        </TouchableOpacity>
+      </View>
+    )
+  }), [chain, theme, t, move, toggleStep])
 
   return (
     <SubTitle title={t('setting_play_strategy')}>
@@ -104,71 +177,7 @@ export default memo(() => {
       <Text style={styles.groupTitle} size={13} color={theme['c-font']}>
         {t('setting_play_failover_chain')}
       </Text>
-      <View style={styles.list}>
-        {chain.map((step, index) => (
-          <View
-            key={step}
-            style={[styles.stepRow, { backgroundColor: theme['c-primary-light-900-alpha-200'] }]}
-          >
-            <Text style={styles.stepIndex} size={12} color={theme['c-font-label']}>
-              {index + 1}
-            </Text>
-            <Text style={styles.stepLabel} size={14} color={theme['c-font']} numberOfLines={1}>
-              {t(STEP_LABEL_KEY[step] as any)}
-            </Text>
-            <TouchableOpacity
-              onPress={() => { handleMove(index, -1) }}
-              disabled={index === 0}
-              style={[styles.iconBtn, index === 0 ? styles.iconBtnDisabled : null]}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            >
-              <Text size={15} color={index === 0 ? theme['c-350'] : theme['c-primary']}>↑</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => { handleMove(index, 1) }}
-              disabled={index === chain.length - 1}
-              style={[styles.iconBtn, index === chain.length - 1 ? styles.iconBtnDisabled : null]}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            >
-              <Text size={15} color={index === chain.length - 1 ? theme['c-350'] : theme['c-primary']}>↓</Text>
-            </TouchableOpacity>
-            {step === 'playNext'
-              ? <View style={styles.iconBtn} />
-              : (
-                <TouchableOpacity
-                  onPress={() => { handleRemove(index) }}
-                  style={styles.iconBtn}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                >
-                  <Text size={15} color={theme['c-350']}>×</Text>
-                </TouchableOpacity>
-                )}
-          </View>
-        ))}
-      </View>
-
-      {disabledSteps.length
-        ? (
-          <View style={styles.disabledBlock}>
-            <Text size={11} color={theme['c-font-label']}>
-              {t('setting_play_failover_disabled')}
-            </Text>
-            <View style={styles.disabledRow}>
-              {disabledSteps.map(step => (
-                <TouchableOpacity
-                  key={step}
-                  onPress={() => { handleAdd(step) }}
-                  style={[styles.addChip, { backgroundColor: theme['c-primary-background'] }]}
-                >
-                  <Text size={12} color={theme['c-primary']}>
-                    {`＋ ${t(STEP_LABEL_KEY[step] as any)}`}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-          )
-        : null}
+      <View style={styles.list}>{rows}</View>
 
       <TouchableOpacity
         onPress={() => { writeChain([...DEFAULT_FAILOVER_CHAIN]) }}
@@ -192,48 +201,51 @@ const styles = createStyle({
     marginTop: designSpacing.xs,
     marginBottom: 6,
   },
-  stepRow: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 44,
+    borderWidth: 1,
+    borderRadius: designRadius.md,
     paddingLeft: designSpacing.sm,
     paddingRight: designSpacing.xs,
-    marginBottom: 5,
-    borderRadius: designRadius.sm,
+    paddingVertical: 6,
+    marginBottom: 6,
   },
-  stepIndex: {
-    width: 18,
-  },
-  stepLabel: {
+  checkArea: {
     flex: 1,
-    flexShrink: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
-  iconBtn: {
-    width: 30,
-    height: 30,
+  checkbox: {
+    width: 16,
+    height: 16,
+    borderRadius: 4,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    marginRight: designSpacing.xs,
   },
-  iconBtnDisabled: {
-    opacity: 0.4,
+  rowLabel: {
+    flex: 1,
   },
-  disabledBlock: {
-    marginTop: designSpacing.xs,
+  indexText: {
+    minWidth: 16,
+    textAlign: 'right',
+    marginRight: 2,
   },
-  disabledRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginTop: 6,
-    gap: designSpacing.xs,
+  arrowBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
   },
-  addChip: {
-    paddingHorizontal: designSpacing.sm,
-    paddingVertical: 6,
-    borderRadius: designRadius.pill,
+  arrowUp: {
+    transform: [{ rotate: '90deg' }],
+  },
+  arrowDown: {
+    transform: [{ rotate: '-90deg' }],
   },
   resetBtn: {
     alignSelf: 'flex-start',
-    marginTop: designSpacing.sm,
+    marginTop: 2,
     paddingVertical: 6,
   },
   tip: {

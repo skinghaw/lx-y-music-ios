@@ -19,6 +19,8 @@ import { sizeFormate } from '@/utils'
 import { designRadius, designSpacing, designTypography } from '@/theme/DesignTokens'
 import { useSafeAreaBottom, useBottomOverlayInset } from '@/store/common/hook'
 import PageTopInset from '@/components/common/PageTopInset'
+import PageBackButton from '@/components/common/PageBackButton'
+import { setNavActiveId } from '@/core/common'
 import Image from '@/components/common/Image'
 import useCoverUrl from '@/utils/hooks/useCoverUrl'
 
@@ -263,6 +265,11 @@ export default memo(() => {
     void scanLocalDir()
   }, [scanLocalDir])
 
+  // 返回「我的」：与平台歌单页一致，二级页返回固定回来源页
+  const handleBackToMy = useCallback(() => {
+    setNavActiveId('nav_love')
+  }, [])
+
   const handleRefresh = useCallback(() => {
     if (loading) return
     void scanLocalDir().then(() => {
@@ -415,6 +422,9 @@ export default memo(() => {
           仅横屏（LandscapeDetailLayout 自带页头、共享页头隐藏）需要保留 */}
       {isHorizontal ? <PageTopInset /> : null}
           <View style={styles.header}>
+            {/* 返回「我的」：本页从「我的 → 更多功能」进来，是二级页，
+                与平台歌单 / 每日推荐等页面保持一致，左上角要有返回入口。 */}
+            <PageBackButton onPress={handleBackToMy} />
             <View style={styles.headerActions}>
               <TouchableOpacity
                 style={{ ...styles.headerBtn, backgroundColor: theme['c-primary-background'] }}

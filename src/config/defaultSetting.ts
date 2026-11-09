@@ -112,7 +112,7 @@ const defaultSetting: LX.AppSetting = {
   'player.failoverSkipLimit': 4,
   // 单首歌曲「取播放地址」的总时长上限（秒）。到点按失败处理，交给换源 / 降音质 /
   // 跳下一首 —— 旧实现没有任何总超时，个别歌会一直卡在「缓冲中」（见 core/player/player.ts）。
-  'player.playUrlTimeout': 30,
+  'player.playUrlTimeout': 20,
   // 失败处理链**每一步**的等待时长（秒）：动作下发后这么久还没出声，就判定这一步失败、
   // 进入链里的下一步。最后一步（下一首）走完仍失败才会标记灰色并跳歌。
   'player.failoverStepTimeout': 12,

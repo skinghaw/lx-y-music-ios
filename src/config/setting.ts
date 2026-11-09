@@ -17,7 +17,12 @@ const arraysEqual = (a: any[], b: any[]): boolean => {
   return true
 }
 
-const DEEP_KEYS = ['common.navStatus', 'common.navOrder', 'common.sectionExpandedStatus', 'search.enabledSources', 'common.navFlatOrder', 'common.discoveryPlatformOrder', 'list.myListVisibility', 'player.toggleSourceOrder', 'player.toggleSourceDisabled', 'player.platformPriority']
+// ⚠️ 这个白名单决定「哪些键允许存数组/对象」。
+// 漏加的后果不是报错，而是 `updateSetting` **静默丢弃**该键 —— 界面点了没反应、
+// 重启也还是旧值。新增数组/对象型设置时必须同步加到这里。
+// （2026-11-09 踩坑：player.failoverChain 漏加，导致「失败处理顺序」怎么点都调不动，
+//   看起来像写死的逻辑。）
+const DEEP_KEYS = ['common.navStatus', 'common.navOrder', 'common.sectionExpandedStatus', 'search.enabledSources', 'common.navFlatOrder', 'common.discoveryPlatformOrder', 'list.myListVisibility', 'player.toggleSourceOrder', 'player.toggleSourceDisabled', 'player.platformPriority', 'player.failoverChain']
 
 const mergeSetting = (
   originSetting: LX.AppSetting,

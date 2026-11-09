@@ -30,10 +30,10 @@ const SKIP_LIMIT_OPTIONS = [
 ]
 
 const URL_TIMEOUT_OPTIONS = [
+  { value: 10, labelKey: 'setting_play_url_timeout_10' },
   { value: 15, labelKey: 'setting_play_url_timeout_15' },
-  { value: 25, labelKey: 'setting_play_url_timeout_25' },
+  { value: 20, labelKey: 'setting_play_url_timeout_20' },
   { value: 30, labelKey: 'setting_play_url_timeout_30' },
-  { value: 45, labelKey: 'setting_play_url_timeout_45' },
 ]
 
 // 失败链每一步的等待时长。太短会导致「刚换源就判失败」，太长会让用户觉得卡住，
@@ -64,7 +64,7 @@ export default memo(() => {
   const urlTimeoutValue = useSettingValue('player.playUrlTimeout')
   const stepTimeoutValue = useSettingValue('player.failoverStepTimeout')
   const skipLimit = Number(skipLimitValue) || 0
-  const urlTimeout = Number(urlTimeoutValue) || 30
+  const urlTimeout = Number(urlTimeoutValue) || 20
   const stepTimeout = Number(stepTimeoutValue) || 12
 
   return (

@@ -46,6 +46,8 @@ export const initUnifiedPlayerController = () => {
   let chainIndex = 0
   // 本轮步骤是否已「因为取链还在跑」延长过一次（避免把正在换源的请求打断）
   let stepExtended = false
+  // 取链看门狗（从「开始取地址」到「资源交给引擎」）
+  let fetchTimeout: number | null = null
 
 
   const clearLoadingTimeout = () => {
@@ -124,40 +126,110 @@ export const initUnifiedPlayerController = () => {
   const startLoadingTimeout = () => {
     // 【对齐上游】autoSkipOnError 关闭时不启动加载超时看门狗（URL 失效不自动刷新/
     // 跳歌），完全交由用户手动处理。
-    if (!settingState.setting['player.autoSkipOnError']) return
+    if (!settingState.setting['player.autoSkipOnError']) {
+      console.log('###LXPlayerGuard### 自动跳歌已关闭，不启动起播看门狗')
+      return
+    }
     // ⚠️ 已经在计时就**续命都不续**（直接返回）。
     // 这是 2026-11-09 用户实测「部分歌曲一直缓冲中、切换策略失效」的根因：
     // 引擎卡在缓冲时会反复发 buffering/loading，旧实现每来一次就 clear 后重设 25s，
     // 于是看门狗永远不会到期 —— 既没有 error 事件（策略机不启动），也没有刷新，
     // 状态条永远停在「缓冲中」。手动换源之所以正常，是因为它绕过了整条自动链。
     if (loadingTimeout) return
+    const timeoutMs = getStepTimeoutMs()
+    console.log(`###LXPlayerGuard### 起播看门狗启动（${timeoutMs}ms，链游标=${chainIndex}）`)
     loadingTimeout = BackgroundTimer.setTimeout(() => {
       loadingTimeout = null
       if (global.lx.isPlayedStop) return
+      // 判定用 playMusicInfo（书签/歌单里那一首），不要用 playerState.musicInfo.id ——
+      // 资源刚交给引擎时后者可能还没写入，旧写法会直接 return，看门狗等于没启动，
+      // 而且之后没有第二次机会（buffering 只在状态变化时发一次）。
       const info = playerState.playMusicInfo.musicInfo
-      if (!info || !playerState.musicInfo.id) return
+      if (!info) return
       // 换源 / 降音质刚刚下发、取链闸门仍在活跃（正在搜别的平台）时，给它跑完的机会：
       // 只延长一次，且只在链的前两步。否则 12s 一到就把一次「本来能成功的换源」打断，
       // 推到下一步甚至直接跳歌 —— 用户会感觉「换源根本没用」。
       if (!stepExtended && chainIndex <= 1 && isGettingUrlIdGateActive()) {
         stepExtended = true
+        console.log('###LXPlayerGuard### 取链仍在进行，本步延长一轮')
         startLoadingTimeout()
         return
       }
       stepExtended = false
+      console.log(`###LXPlayerGuard### ${timeoutMs}ms 未出声，推进失败链（游标=${chainIndex}）`)
       // 还有下一步可走 → 下发动作并重新计时；链走完 → 兜底跳下一首
       if (runFailoverStep()) {
         startLoadingTimeout()
         return
       }
       failoverToNext('stuck-buffering')
-    }, getStepTimeoutMs())
+    }, timeoutMs)
+  }
+
+  /**
+   * 资源已交给引擎（plugins/player/utils.ts 的 setResource 回调）。
+   *
+   * 这是「起播看门狗」的**主入口**：不再等引擎的 loading / buffering 事件。
+   * 那两类事件在换源闸门活跃时会被本文件顶部的事件闸门整体丢弃，而「平台没资源、
+   * URL 拿到了但放不出来」恰恰就发生在闸门刚关闭的窗口里 —— 旧实现于是完全不启动
+   * 看门狗，界面永远停在缓冲中，失败链一步都走不到。
+   */
+  ;(global.lx as any).onPlayerResourceSet = () => {
+    if (global.lx.isPlayedStop) return
+    // 地址拿到了：取链看门狗使命结束，换成「起播看门狗」
+    clearFetchTimeout()
+    startLoadingTimeout()
+  }
+
+  /**
+   * 开始取播放地址（core/player/player.ts 的 setMusicUrl 入口回调）。
+   * 取链阶段单独计时 —— 平台没资源时这一段会一直挂着，不产生任何引擎事件。
+   */
+  ;(global.lx as any).onPlayerLoadStart = () => {
+    if (global.lx.isPlayedStop) return
+    startFetchTimeout()
   }
 
   const clearDelayNextTimeout = () => {
     if (!delayNextTimeout) return
     BackgroundTimer.clearTimeout(delayNextTimeout)
     delayNextTimeout = null
+  }
+
+  /**
+   * 取链看门狗：从「开始取播放地址」到「地址交给引擎」这段。
+   *
+   * 为什么必须有这一条（2026-11-09 用户实测）：
+   *   平台**没有这首歌的资源**时，取链会一直挂着不 settle。这个阶段既不产生
+   *   `state: loading/buffering` 事件，也没有 error —— 于是「起播看门狗」永远没机会
+   *   启动（它是从资源设置开始算的），后面整条失败链（换源 / 降音质 / 跳下一首 /
+   *   画灰）一步都走不到。用户看到的就是「一直缓冲中、日志为零、设置全成摆设」。
+   *
+   * 时长 = 单曲取链上限（player.playUrlTimeout，默认 30s）+ 5s 余量：
+   * 取链层自己有同值的硬上界，这里只是「连硬上界都没生效」时的最后保险。
+   */
+  const clearFetchTimeout = () => {
+    if (!fetchTimeout) return
+    BackgroundTimer.clearTimeout(fetchTimeout)
+    fetchTimeout = null
+  }
+
+  const startFetchTimeout = () => {
+    if (!settingState.setting['player.autoSkipOnError']) return
+    clearFetchTimeout()
+    const sec = Number(settingState.setting['player.playUrlTimeout'])
+    const timeoutMs = (Number.isFinite(sec) && sec > 0 ? sec : 30) * 1000 + 5000
+    console.log(`###LXPlayerGuard### 取链看门狗启动（${timeoutMs}ms）`)
+    fetchTimeout = BackgroundTimer.setTimeout(() => {
+      fetchTimeout = null
+      if (global.lx.isPlayedStop) return
+      console.log(`###LXPlayerGuard### 取链超时（${timeoutMs}ms 未拿到地址），推进失败链（游标=${chainIndex}）`)
+      if (runFailoverStep()) {
+        // 新一轮取链开始，看门狗由 onPlayerLoadStart 重新启动
+        return
+      }
+      failoverToNext('fetch-timeout')
+    }, timeoutMs)
   }
 
   /**
@@ -197,6 +269,7 @@ export const initUnifiedPlayerController = () => {
     stepExtended = false
     clearDelayNextTimeout()
     clearLoadingTimeout()
+    clearFetchTimeout()
   }
 
   const handleControllerError = () => {
@@ -245,6 +318,7 @@ export const initUnifiedPlayerController = () => {
             break
           case 'playing':
             clearLoadingTimeout()
+            clearFetchTimeout()
             // 真的出声了：把这首歌的「无法播放」标记清掉（之前失败过，这次换源/降级成功了），
             // 否则列表会一直把它画成灰色。
             clearUnplayable(playerState.musicInfo.id)

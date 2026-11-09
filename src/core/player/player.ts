@@ -315,6 +315,9 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   global.lx.gettingUrlId = createGettingUrlId(musicInfo)
   gettingUrlIdSetAt = Date.now()
   loggedStaleGateValue = null
+  // 通知 controller「开始取地址」：取链阶段单独计时（平台没资源时这一段会一直挂着，
+  // 不产生任何引擎事件，只能靠这条独立的看门狗兜底）。
+  ;(global.lx as any).onPlayerLoadStart?.(musicInfo.id)
   // 非 refresh = 新歌：只有「启动恢复的那首歌」携带显式恢复时间，其余一律从 0 开始
   const restoreSeek = pendingRestoreSeek
   const isRestoredMusic = !isRefresh && restoreSeek != null && restoreSeek.key === createGettingUrlId(musicInfo)
@@ -337,6 +340,16 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
     currentStreamInfo.musicId = musicInfo.id
     currentStreamInfo.url = result.url
     currentStreamInfo.quality = result.quality
+    // 地址已经交付给引擎：**立刻**放开换源闸门，不要等 finally。
+    // 闸门开着的时候 controller 会丢弃所有 trackPlayer 事件 —— 包括引擎紧接着发出的
+    // loading / buffering / playing / error。用户实测的「URL 拿到了但一直缓冲、
+    // 换源与兜底全都不触发」就是因为：地址已拿到、音频放不出来，但闸门还压着，
+    // controller 收不到任何事件，起播看门狗自然起不来。
+    if (musicInfo.id == playerState.playMusicInfo.musicInfo?.id) {
+      global.lx.gettingUrlId = ''
+      gettingUrlIdSetAt = 0
+      loggedStaleGateValue = null
+    }
     setResource(musicInfo, result.url, currentTime, result.quality)
   }).catch((err: any) => {
     setStatusText(err.message as string)

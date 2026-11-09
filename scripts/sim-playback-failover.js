@@ -108,6 +108,20 @@ const invariants = (files) => {
     reasons.push('取链超时没有单独的错误标识：会被当成普通失败再整链重试一次，30s 变 60s')
   }
 
+  // ③.5 「URL 拿到了但放不出来」必须有独立兜底
+  //     —— 引擎的 loading/buffering 事件会被换源闸门丢弃，只靠它们启动看门狗等于没有。
+  if (!files.controller.includes('onPlayerResourceSet')) {
+    reasons.push('controller 未挂 onPlayerResourceSet：起播看门狗只能靠引擎事件启动，闸门一丢事件就永远不启动')
+  }
+  if (!files.controller.includes('startFetchTimeout')) {
+    reasons.push('controller 缺少取链看门狗：平台无资源时取链会一直挂着，整条失败链都走不到')
+  }
+  // 地址交付引擎那一刻就要放开闸门，否则紧接着的 loading/playing/error 全被丢弃
+  const beforeSetResource = files.player.slice(0, files.player.indexOf('setResource(musicInfo, result.url'))
+  if (beforeSetResource && !beforeSetResource.slice(-800).includes("global.lx.gettingUrlId = ''")) {
+    reasons.push('player.ts 未在 setResource 之前释放换源闸门：地址已拿到，但引擎事件仍被丢弃（一直缓冲、什么策略都不触发）')
+  }
+
   // ④ 终态必须跳下一首（连续失败上限内），而不是停在错误上
   const failover = slice(files.controller, 'const failoverToNext = (reason: string = \'error\') => {', 'const resetRecoveryState', 2000)
   if (!failover) {
