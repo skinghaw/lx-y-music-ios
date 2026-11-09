@@ -65,7 +65,7 @@ export default memo(() => {
   const stepTimeoutValue = useSettingValue('player.failoverStepTimeout')
   const skipLimit = Number(skipLimitValue) || 0
   const urlTimeout = Number(urlTimeoutValue) || 20
-  const stepTimeout = Number(stepTimeoutValue) || 12
+  const stepTimeout = Number(stepTimeoutValue) || 8
 
   return (
     <SubTitle title={t('setting_play_failover_title')}>

@@ -14,6 +14,7 @@ import { useI18n } from '@/lang'
 import { designSpacing } from '@/theme/DesignTokens'
 import PageTopInset from '@/components/common/PageTopInset'
 import PageBackButton from '@/components/common/PageBackButton'
+import SwipeBackArea from '@/components/common/SwipeBackArea'
 import userState, { type SubscribedPlaylistInfo } from '@/store/user/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { toast, confirmDialog } from '@/utils/tools'
@@ -244,6 +245,9 @@ export default memo(() => {
 
   return (
     <View style={{ flex: 1 }}>
+      {/* 屏幕左缘右划：没打开具体歌单时返回「我的」；
+          打开歌单详情时禁用以免一次滑动退两层（详情页自己处理） */}
+      <SwipeBackArea onBack={handleBackToMy} enabled={!selectedPlaylist} />
       <View style={[{ flex: 1 }, selectedPlaylist ? { opacity: 0 } : null]} pointerEvents={selectedPlaylist ? 'none' : 'auto'}>
         <FlatList
           ref={listRef}

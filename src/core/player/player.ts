@@ -26,7 +26,8 @@ import { requestMsg } from '@/utils/message'
 import { getRandom } from '@/utils/common'
 import { checkIgnoringBatteryOptimization, checkNotificationPermission, debounceBackgroundTimer } from '@/utils/tools'
 import { LIST_IDS } from '@/config/constant'
-import { normalizeFailoverChain } from '@/config/playStrategy'
+import { getFailoverOrderMode, isFailoverSwitchEnabled, normalizeFailoverChain } from '@/config/playStrategy'
+import { setToggleOrderMode } from '@/core/music/toggleOrder'
 import { writeBackToggleSource } from '@/core/music/toggleWriteBack'
 import { addListMusics, removeListMusics } from '@/core/list'
 import { addDislikeInfo } from '@/core/dislikeList'
@@ -35,6 +36,7 @@ import { markTimeoutExitInteraction } from './timeoutExit'
 import { filterList } from './utils'
 import { getQualityOverride, setQualityOverride } from './qualityOverride'
 import { notePlayFailure, resetPlayFailureGuard, shouldStopAutoSkip } from './autoSkipGuard'
+import { markUserPaused } from './playIntent'
 import playerActions from '@/store/player/action'
 
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
@@ -214,11 +216,13 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   addLoadTimeout()
 
   // const type = getPlayType(settingState.setting['player.isPlayHighQuality'], musicInfo)
-  // 换源开关由「失败处理链」决定：链里有 switchSource 才允许在取地址失败后换到
-  // 其它音源。旧实现把策略写成 toggleSource/togglePlatform 两种，现在顺序表取代了
-  // 它（playStrategy 只保留「按哪张顺序表排候选」的作用）。
+  // 换源开关由「失败处理链」决定：链里只要有 switchSource / switchPlatform 任一步，
+  // 就允许在取地址失败后换到其它平台。排序依据由链里第一个换源步骤决定
+  // （switchSource=参与音源顺序，switchPlatform=平台优先级），见 toggleOrder.ts。
   const failoverChain = normalizeFailoverChain(settingState.setting['player.failoverChain'])
-  const allowToggleSource = failoverChain.includes('switchSource')
+  const allowToggleSource = isFailoverSwitchEnabled(failoverChain)
+  // 取链层的换源不受「失败链游标」控制，用链里第一个换源步骤的模式作为默认排序依据
+  setToggleOrderMode(getFailoverOrderMode(failoverChain))
   let toggleMusicInfo = ('progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo).meta.toggleMusicInfo
   // 本次取链实际换到的源（由 onToggleSource 回调给出）。取链成功后会写回歌单，
   // 下次播放就不必再从失败的平台重来一遍。
@@ -315,6 +319,8 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   global.lx.gettingUrlId = createGettingUrlId(musicInfo)
   gettingUrlIdSetAt = Date.now()
   loggedStaleGateValue = null
+  // 新的一次取链 = 用户/自动流程要这首歌出声，解除「用户主动暂停」标记
+  markUserPaused(false)
   // 通知 controller「开始取地址」：取链阶段单独计时（平台没资源时这一段会一直挂着，
   // 不产生任何引擎事件，只能靠这条独立的看门狗兜底）。
   ;(global.lx as any).onPlayerLoadStart?.(musicInfo.id)
@@ -948,6 +954,8 @@ export const requestPlay = () => {
  */
 export const play = () => {
   if (playerState.playMusicInfo.musicInfo == null) return
+  // 用户明确要播：解除「用户主动暂停」标记，失败兜底看门狗重新可以被触发
+  markUserPaused(false)
   if (isEmpty()) {
     if (createGettingUrlId(playerState.playMusicInfo.musicInfo) != global.lx.gettingUrlId) setMusicUrl(playerState.playMusicInfo.musicInfo)
     return
@@ -961,6 +969,8 @@ export const play = () => {
 export const pause = async() => {
   // 任何暂停（用户按键 / 中断自身）都让待补发的播放意图失效，避免重试把播放抢回来
   clearManualPlayIntent()
+  // 记录「是用户在暂停」：缓冲卡住的看门狗靠这个标记避免把歌切走
+  markUserPaused(true)
   await setPause()
 }
 

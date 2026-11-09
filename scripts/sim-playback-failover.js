@@ -56,22 +56,33 @@ const invariants = (files) => {
   const reasons = []
 
   // ① 加载看门狗不能被重复的引擎事件续命
-  const watchdog = slice(files.controller, 'const startLoadingTimeout = () => {', 'const clearDelayNextTimeout', 3000)
+  // 2026-11-09（第二轮）：起播与取链合并成一颗「等出声」看门狗（guardTimeout），由播放
+  // 流程驱动（开始取链 / 资源交给引擎就开表），只有「真的出声」或「用户主动暂停」才关表。
+  // 锚点因此从 startLoadingTimeout 换成 armGuard。
+  const watchdog = slice(files.controller, 'const armGuard = () => {', 'const clearDelayNextTimeout', 9000)
   if (!watchdog) {
-    reasons.push('controller 找不到 startLoadingTimeout（看门狗被删除？）')
+    reasons.push('controller 找不到 armGuard（看门狗被删除？）')
   } else {
-    const guardAt = watchdog.indexOf('if (loadingTimeout) return')
-    const clearAt = watchdog.indexOf('clearLoadingTimeout()')
+    const guardAt = watchdog.indexOf('if (guardTimeout != null) return')
+    const clearAt = watchdog.indexOf('clearGuard()')
     if (guardAt < 0) {
-      reasons.push('startLoadingTimeout 缺少 `if (loadingTimeout) return`：重复 buffering 事件会不断续命，看门狗永不到期')
+      reasons.push('armGuard 缺少 `if (guardTimeout != null) return`：重复 buffering 事件会不断续命，看门狗永不到期')
     } else if (clearAt >= 0 && clearAt < guardAt) {
-      reasons.push('startLoadingTimeout 在「已在计时」判断之前就 clear：等价于每次事件都重置计时')
+      reasons.push('armGuard 在「已在计时」判断之前就 clear：等价于每次事件都重置计时')
     }
     // 2026-11-09：两阶段「重取地址 → 跳歌」升级为「按用户排序的失败链逐步推进」。
     // 断言改为：看门狗必须调 runFailoverStep（有下一步就继续等），且整份 controller
     // 必须有 failoverToNext（链走完兜底跳歌），否则会永远停在缓冲。
     if (!watchdog.includes('runFailoverStep')) {
-      reasons.push('startLoadingTimeout 没有按失败链推进（runFailoverStep）：只会刷新同一个地址，永远停在缓冲')
+      reasons.push('看门狗没有按失败链推进（runFailoverStep）：只会刷新同一个地址，永远停在缓冲')
+    }
+    // 「缓冲卡住」与「用户按了暂停」在 playerState.isPlay 上长得一样，看门狗必须能区分
+    if (!watchdog.includes('isUserPaused')) {
+      reasons.push('看门狗没有区分「用户主动暂停」与「缓冲卡住」：暂停时会被当成失败推进链')
+    }
+    // 用户要求把「自动切换音源」与「切换平台」都并入这条链
+    if (!watchdog.includes("'switchPlatform'")) {
+      reasons.push('失败链缺少 switchPlatform 步骤：「切换平台」没有并入可排序的失败处理链')
     }
     if (!files.controller.includes('const failoverToNext =')) {
       reasons.push('controller 缺少 failoverToNext：失败链走完后无法兜底跳下一首')
@@ -113,8 +124,18 @@ const invariants = (files) => {
   if (!files.controller.includes('onPlayerResourceSet')) {
     reasons.push('controller 未挂 onPlayerResourceSet：起播看门狗只能靠引擎事件启动，闸门一丢事件就永远不启动')
   }
-  if (!files.controller.includes('startFetchTimeout')) {
-    reasons.push('controller 缺少取链看门狗：平台无资源时取链会一直挂着，整条失败链都走不到')
+  // 取链阶段与起播阶段分开计时（guardPhase === 'fetch'）：地址一直取不到时这一段没人管，
+  // 整条失败链都走不到。
+  if (!files.controller.includes("beginAwaitingSound('fetch')")) {
+    reasons.push('controller 缺少取链阶段的兜底：平台无资源时取链会一直挂着，整条失败链都走不到')
+  }
+  if (!files.controller.includes("guardPhase === 'fetch'")) {
+    reasons.push('看门狗没有区分取链阶段与起播阶段：取链的超时余量会被起播的步骤超时顶掉')
+  }
+  // 引擎卡缓冲时会补发 paused / stopped / idle —— 这几个分支绝不能关看门狗
+  const pausedBranch = slice(files.controller, "case 'paused':", 'if (global.lx.isPlayedStop) void handleExitApp', 1200)
+  if (/clearGuard()|stopAwaitingSound()/.test(pausedBranch)) {
+    reasons.push('paused/stopped/idle 分支关闭了看门狗：引擎卡缓冲时补发的这些事件会让兜底彻底失效')
   }
   // 地址交付引擎那一刻就要放开闸门，否则紧接着的 loading/playing/error 全被丢弃
   const beforeSetResource = files.player.slice(0, files.player.indexOf('setResource(musicInfo, result.url'))
@@ -191,8 +212,8 @@ const counterExamples = () => {
 
   // C1：看门狗每次都重置计时
   check('C1 看门狗续命', clone({
-    controller: realFiles.controller.replace('    if (loadingTimeout) return\n', '    clearLoadingTimeout()\n'),
-  }), '重复事件重置 25s → 永不到期')
+    controller: realFiles.controller.replace('    if (guardTimeout != null) return\n', '    clearGuard()\n'),
+  }), '重复事件重置计时 → 永不到期')
 
   // C2：缓冲看门狗退回 isPlay 判定
   check('C2 缓冲看门狗用 isPlay', clone({

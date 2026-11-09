@@ -90,7 +90,10 @@ const invariants = (f) => {
   // ④ 保留清单：必须扛住系统挂起的窗口 → 必须仍是 BackgroundTimer
   for (const [key, pattern, label] of [
     ['playerCore', /timeout = BackgroundTimer\.setTimeout\(/, '歌曲结束后的延迟切歌（此时音频已停，App 可能被挂起）'],
-    ['controller', /loadingTimeout = BackgroundTimer\.setTimeout\(/, '加载看门狗（无音频输出时可能被挂起）'],
+    // 2026-11-09 起 controller 里只有一颗『等出声』看门狗计时器（guardTimeout），
+    // 起播与取链两个阶段共用它 —— 仍然必须用 BackgroundTimer（缓冲中无音频输出，
+    // App 可能被系统挂起，普通 setTimeout 会冻死）。
+    ['controller', /guardTimeout = BackgroundTimer\.setTimeout\(/, '加载/起播看门狗（无音频输出时可能被挂起）'],
     ['playProgress', /mediaBuffer\.timeout = BackgroundTimer\.setTimeout\(/, '缓冲看门狗（缓冲中无音频输出，可能被挂起）'],
     ['playList', /timer = BackgroundTimer\.setTimeout\(/, '锁屏元数据/歌词去抖（丢失会让控制中心停在旧信息）'],
     ['tools', /timer = BackgroundTimer\.setTimeout\(/, '进度/列表落盘节流（丢失会丢数据）'],

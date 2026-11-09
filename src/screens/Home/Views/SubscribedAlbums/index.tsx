@@ -11,6 +11,7 @@ import ListItem from './ListItem'
 import { useHorizontalMode } from '@/utils/hooks'
 import { useI18n } from '@/lang'
 import PageBackButton from '@/components/common/PageBackButton'
+import SwipeBackArea from '@/components/common/SwipeBackArea'
 import { setNavActiveId } from '@/core/common'
 import PageTopInset from '@/components/common/PageTopInset'
 import { useBottomOverlayInset } from '@/store/common/hook'
@@ -76,6 +77,8 @@ export default memo(() => {
 
   return (
     <View style={{ flex: 1 }}>
+      {/* 屏幕左缘右划返回「我的」 */}
+      <SwipeBackArea onBack={handleBackToMy} />
       <FlatList
         onScrollBeginDrag={Keyboard.dismiss}
         data={subscribedAlbums}

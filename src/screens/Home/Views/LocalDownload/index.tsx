@@ -20,6 +20,7 @@ import { designRadius, designSpacing, designTypography } from '@/theme/DesignTok
 import { useSafeAreaBottom, useBottomOverlayInset } from '@/store/common/hook'
 import PageTopInset from '@/components/common/PageTopInset'
 import PageBackButton from '@/components/common/PageBackButton'
+import SwipeBackArea from '@/components/common/SwipeBackArea'
 import { setNavActiveId } from '@/core/common'
 import Image from '@/components/common/Image'
 import useCoverUrl from '@/utils/hooks/useCoverUrl'
@@ -474,7 +475,10 @@ export default memo(() => {
   )
 
   return (
-    <LandscapeDetailLayout
+    <>
+      {/* 屏幕左缘右划返回「我的」（与平台歌单等二级页一致） */}
+      <SwipeBackArea onBack={handleBackToMy} />
+      <LandscapeDetailLayout
       header={isHorizontal ? pageHeader : null}
       body={
         <View style={styles.listArea}>
@@ -568,6 +572,7 @@ export default memo(() => {
         </View>
       }
       />
+    </>
   )
 })
 

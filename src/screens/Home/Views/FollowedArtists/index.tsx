@@ -10,6 +10,7 @@ import { useHorizontalMode } from '@/utils/hooks'
 import { useI18n } from '@/lang'
 import Text from '@/components/common/Text'
 import PageBackButton from '@/components/common/PageBackButton'
+import SwipeBackArea from '@/components/common/SwipeBackArea'
 import { setNavActiveId } from '@/core/common'
 import PageTopInset from '@/components/common/PageTopInset'
 import { useBottomOverlayInset } from '@/store/common/hook'
@@ -52,6 +53,8 @@ export default memo(() => {
 
   return (
     <View style={{ flex: 1 }}>
+      {/* 屏幕左缘右划返回「我的」：与每日推荐 / 排行榜等二级页一致 */}
+      <SwipeBackArea onBack={handleBackToMy} />
       <FlatList
         onScrollBeginDrag={Keyboard.dismiss}
         data={followedArtists}

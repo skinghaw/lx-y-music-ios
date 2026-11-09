@@ -21,6 +21,7 @@ export interface ListMenuProps {
   onNew: (position: number) => void
   onRename: (listInfo: LX.List.UserListInfo) => void
   onSort: (listInfo: LX.List.MyListInfo) => void
+  onRefreshInfo: (listInfo: LX.List.MyListInfo) => void
   onDuplicateMusic: (listInfo: LX.List.MyListInfo) => void
   onImport: (listInfo: LX.List.MyListInfo, index: number) => void
   onExport: (listInfo: LX.List.MyListInfo, index: number) => void
@@ -39,6 +40,7 @@ export default forwardRef<ListMenuType, ListMenuProps>(
       onNew,
       onRename,
       onSort,
+      onRefreshInfo,
       onDuplicateMusic,
       onImport,
       onExport,
@@ -90,6 +92,7 @@ export default forwardRef<ListMenuType, ListMenuProps>(
         { action: 'new', label: t('list_create') },
         { action: 'rename', disabled: !rename, label: t('list_rename') },
         { action: 'sort', label: t('list_sort') },
+        { action: 'refreshInfo', label: t('list_refresh_info') },
         { action: 'duplicateMusic', label: t('lists__duplicate') },
         { action: 'sync', disabled: !sync || !local_file, label: t('list_sync') },
         { action: 'import', label: t('list_import') },
@@ -110,6 +113,9 @@ export default forwardRef<ListMenuType, ListMenuProps>(
           break
         case 'sort':
           onSort(selectInfo.listInfo)
+          break
+        case 'refreshInfo':
+          onRefreshInfo(selectInfo.listInfo)
           break
         case 'duplicateMusic':
           onDuplicateMusic(selectInfo.listInfo)

@@ -184,8 +184,36 @@ const List = forwardRef<ListType, ListProps>(
           fn()
         }))
       }
+      /**
+       * 定位到「正在播放的那首」。
+       * 歌单里没有正在播放的歌时返回 false（不高亮也不跳转）。
+       */
+      const jumpToPlaying = (id: string): boolean => {
+        if (playerState.playMusicInfo.listId != id) return false
+        const playIndex = playerState.playInfo.playIndex
+        if (playIndex == null || playIndex < 0) return false
+        try {
+          // 程序化定位到当前播放：先停用幽灵守卫，避免定位结果被拉回顶部
+          phantomGuard.stop()
+          flatListRef.current?.scrollToIndex({
+            index: Math.floor(playIndex / (rowInfoRef.current.rowNum ?? 1)),
+            viewPosition: 0.3,
+            animated: false,
+          })
+          return true
+        } catch {
+          return false
+        }
+      }
+
       const updateList = (id: string) => {
-        if (cancelled || currentListIdRef.current == id) return
+        if (cancelled) return
+        if (currentListIdRef.current == id) {
+          // 歌单已经载入过（组件没卸载、再次点开同一张歌单）：不再重载数据，
+          // 但仍要定位到正在播放的那首 —— 否则「点开正在播放的歌单」永远停在顶部。
+          scheduleRaf(() => { jumpToPlaying(id) })
+          return
+        }
         setList([])
         listDataRef.current = []
         currentListIdRef.current = id

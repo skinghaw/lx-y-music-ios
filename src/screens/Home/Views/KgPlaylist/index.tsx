@@ -20,6 +20,7 @@ import { useHorizontalMode } from '@/utils/hooks'
 import { designSpacing } from '@/theme/DesignTokens'
 import PageTopInset from '@/components/common/PageTopInset'
 import PageBackButton from '@/components/common/PageBackButton'
+import SwipeBackArea from '@/components/common/SwipeBackArea'
 import SegmentedTabs from '@/components/common/SegmentedTabs'
 import { useBottomOverlayInset } from '@/store/common/hook'
 import SonglistDetail from '../../../SonglistDetail'
@@ -243,6 +244,12 @@ export default memo(() => {
 
   return (
     <View style={{ flex: 1 }}>
+      {/* 屏幕左缘右划：没打开具体歌单时返回「我的」；
+          打开歌单详情时禁用以免一次滑动退两层（详情页自己处理） */}
+      <SwipeBackArea onBack={handleBackToMy} enabled={!selectedPlaylist} />
+      {/* 屏幕左缘右划：没打开具体歌单时返回「我的」；
+          打开了歌单详情时由 SonglistDetail 自己的手势处理（这里要禁用，避免一次滑动退两层） */}
+      <SwipeBackArea onBack={handleBackToMy} enabled={!selectedPlaylist} />
       <View
         style={[{ flex: 1, overflow: 'hidden' }, selectedPlaylist ? { opacity: 0 } : null]}
         pointerEvents={selectedPlaylist ? 'none' : 'auto'}

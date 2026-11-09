@@ -12,7 +12,7 @@ import Text from '@/components/common/Text'
 import Image from '@/components/common/Image'
 import { Icon } from '@/components/common/Icon'
 import { SvgIcon } from '@/components/common/SvgIcon'
-import { createStyle } from '@/utils/tools'
+import { createStyle, toast } from '@/utils/tools'
 import commonState from '@/store/common/state'
 import MusicList from './MusicList'
 import { useHorizontalMode } from '@/utils/hooks'
@@ -22,6 +22,7 @@ import ListMusicSort, { type ListMusicSortType } from './MyList/ListMusicSort'
 import DuplicateMusic, { type DuplicateMusicType } from './MyList/DuplicateMusic'
 import ListImportExport, { type ListImportExportType } from './MyList/ListImportExport'
 import { handleRemove, handleSync } from './MyList/listAction'
+import { refreshMusicInfoList } from '@/core/music/refreshMusicInfo'
 import { LIST_IDS, COMPONENT_IDS, NAV_MENUS } from '@/config/constant'
 import { scaleSizeH } from '@/utils/pixelRatio'
 import { designRadius, designSpacing } from '@/theme/DesignTokens'
@@ -692,6 +693,28 @@ export default memo(() => {
     setIsTouchingDragHandle(false)
   }, [])
 
+  /**
+   * 刷新歌单里所有歌曲的元信息（音质档位 / 时长 / 专辑名 …）。
+   *
+   * 主要给「本地导入的歌单」用：电脑版导出的单歌单只带最少字段，没有音质档位和时长，
+   * 所以列表里没有音质标、取链时也更容易卡住。刷新后这些歌和在线收藏的歌一样。
+   */
+  const handleRefreshInfo = useCallback((info: LX.List.MyListInfo) => {
+    void (async() => {
+      toast(global.i18n.t('list_refresh_info_running'))
+      try {
+        const result = await refreshMusicInfoList(info.id)
+        if (!result.total) {
+          toast(global.i18n.t('list_refresh_info_empty'))
+          return
+        }
+        toast(global.i18n.t('list_refresh_info_done', { total: result.total, updated: result.updated }))
+      } catch {
+        toast(global.i18n.t('list_refresh_info_failed'))
+      }
+    })()
+  }, [])
+
   const showMenu = useCallback((item: ListItemInfo, index: number, position: Position) => {
     const listInfo = allList.find(l => l.id === item.id)
     if (listInfo) {
@@ -841,6 +864,7 @@ export default memo(() => {
             onNew={(index) => listNameEditRef.current?.showCreate(index)}
             onRename={(info) => listNameEditRef.current?.show(info)}
             onSort={(info) => listMusicSortRef.current?.show(info)}
+            onRefreshInfo={(info) => { handleRefreshInfo(info) }}
             onDuplicateMusic={(info) => duplicateMusicRef.current?.show(info)}
             onImport={(info, position) => listImportExportRef.current?.import(info, position)}
             onExport={(info, position) => listImportExportRef.current?.export(info, position)}

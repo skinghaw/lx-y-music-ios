@@ -164,7 +164,11 @@ export default memo(
           ...styles.listItem,
           width: rowInfo.rowWidth,
           height: ITEM_HEIGHT,
-          backgroundColor: isSelected ? theme['c-primary-background-hover'] : 'rgba(0,0,0,0)',
+          // 正在播放的行给一层淡主色底：列表里一眼能定位到「就是这首」，
+          // 与选中态（更深的 hover 色）区分开。
+          backgroundColor: isSelected
+            ? theme['c-primary-background-hover']
+            : active ? theme['c-primary-alpha-100'] : 'rgba(0,0,0,0)',
           // 放不出来的歌比「音源不支持」更淡：0.38 vs 0.5，一眼能区分
           opacity: failedToPlay ? 0.38 : isSupported ? 1 : 0.5,
         }}
@@ -182,7 +186,17 @@ export default memo(
 
           <View style={showCover ? styles.sn : styles.snIndex}>
             {showCover ? (
-              <Image url={coverUrl} style={styles.albumArt} />
+              <View>
+                <Image url={coverUrl} style={styles.albumArt} />
+                {/* 封面模式下也要能看出哪首在播：左下角贴一个小播放动画徽标 */}
+                {active
+                  ? (
+                    <View style={[styles.playingBadge, { backgroundColor: theme['c-primary'] }]}>
+                      <PlayingIcon color={theme['c-primary-font']} />
+                    </View>
+                    )
+                  : null}
+              </View>
             ) : active ? (
               <PlayingIcon />
             ) : (
@@ -285,6 +299,16 @@ const styles = createStyle({
     width: 54,
     height: 54,
     borderRadius: designRadius.md,
+  },
+  playingBadge: {
+    position: 'absolute',
+    left: 2,
+    bottom: 2,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   itemInfo: {
     flexGrow: 1,

@@ -115,7 +115,7 @@ const defaultSetting: LX.AppSetting = {
   'player.playUrlTimeout': 20,
   // 失败处理链**每一步**的等待时长（秒）：动作下发后这么久还没出声，就判定这一步失败、
   // 进入链里的下一步。最后一步（下一首）走完仍失败才会标记灰色并跳歌。
-  'player.failoverStepTimeout': 12,
+  'player.failoverStepTimeout': 8,
   // 播放失败时的自动切换策略（见 config/playStrategy.ts）。
   // 默认「自动切换音源」，与上游 allowToggleSource 恒为 true 的既有行为一致：
   // 老用户升级后不会突然失去「取不到地址就换平台」的能力。
