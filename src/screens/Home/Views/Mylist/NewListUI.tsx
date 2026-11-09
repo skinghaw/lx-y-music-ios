@@ -705,16 +705,21 @@ export default memo(() => {
    */
   const handleRefreshInfo = useCallback((info: LX.List.MyListInfo) => {
     void (async() => {
-      toast(global.i18n.t('list_refresh_info_running'))
+      toast(global.i18n.t('list_refresh_info_running'), 'long')
       try {
-        const result = await refreshMusicInfoList(info.id)
+        // 带进度：歌单动辄几十上百首，只显示「正在刷新」会让人以为卡死了
+        const result = await refreshMusicInfoList(info.id, (done, total) => {
+          if (done === total || done % 20 === 0) {
+            toast(global.i18n.t('list_refresh_info_progress', { done, total }))
+          }
+        })
         if (!result.total) {
           toast(global.i18n.t('list_refresh_info_empty'))
           return
         }
-        toast(global.i18n.t('list_refresh_info_done', { total: result.total, updated: result.updated }))
+        toast(global.i18n.t('list_refresh_info_done', { total: result.total, updated: result.updated }), 'long')
       } catch {
-        toast(global.i18n.t('list_refresh_info_failed'))
+        toast(global.i18n.t('list_refresh_info_failed'), 'long')
       }
     })()
   }, [])

@@ -29,6 +29,7 @@ const files = {
   playlistIndex: read('src/utils/data/playlistIndex.ts'),
   listItem: read('src/screens/Home/Views/Mylist/MusicList/ListItem.tsx'),
   txUser: read('src/utils/musicSdk/tx/user.ts'),
+  onlineList: read('src/components/OnlineList/List.tsx'),
 }
 
 const failed = []
@@ -113,6 +114,65 @@ check(
   'C2 封面上不再叠小徽标',
   !files.listItem.includes('playingBadge'),
   '封面上仍叠着 playingBadge 小圆标（用户评价「小图标不好看」）',
+)
+
+console.log('\n=== D. 刷新必须「能结束、能落盘、不依赖搜索」 ===')
+
+const refresh = files.refresh
+
+check(
+  'D1 单次搜索有硬上界',
+  refresh.includes('SEARCH_TIMEOUT') && /withTimeout\(/.test(refresh),
+  '搜索没有超时：任一平台接口挂住，整批刷新永远不结束（用户实测「刷新后毫无反应、也没有任何提示」）',
+)
+
+check(
+  'D2 分批落盘，不攒到最后',
+  /FLUSH_SIZE/.test(refresh) && /if \(buffer\.length >= FLUSH_SIZE\) await flush\(\)/.test(refresh),
+  '更新只在最后写一次：中途卡住就一首都不会写盘',
+)
+
+check(
+  'D3 搜索没命中时按歌曲自身 id 查音质',
+  /if \(!handled\)/.test(refresh) && /fetchQualityTypes\(item\)/.test(refresh),
+  '缺少「不依赖搜索」的兜底：名字对不上的导入歌曲永远补不到音质',
+)
+
+check(
+  'D4 有进度反馈',
+  files.newListUI.includes('list_refresh_info_progress'),
+  '刷新过程没有任何进度提示，几十首歌会被当成卡死',
+)
+
+console.log('\n=== E. 横屏两处只在横屏出问题的地方 ===')
+
+const controlBtn = read('src/screens/PlayDetail/Horizontal/Player/ControlBtn.tsx')
+
+check(
+  'E1 徽标列在按钮组「左侧」（right 要加上按钮组宽度）',
+  /groupLeft \+ groupWidth \+ gapToButtons|groupLeft \+ groupWidth \+ BADGE_GAP/.test(controlBtn),
+  'ControlBtn 的 right 计算少了 groupWidth：算出来落在按钮组右侧（横屏里徽标不在左边）',
+)
+
+check(
+  'E2 横屏定位按「头高 + 行号×行高」算偏移',
+  files.list.includes('scrollToRowIndex') &&
+    /headerHeight \+ rowIndex \* ITEM_HEIGHT/.test(files.list),
+  '定位仍走 scrollToIndex：getItemLayout 的 offset 不含 ListHeader 高度，横屏头更高所以偏得更多',
+)
+
+/** 截取 getItemLayout 的函数体（只看它，别误伤把「歌曲下标 → 行号」换算的那几处） */
+const pickGetItemLayout = (source) => {
+  const start = source.indexOf('getItemLayout')
+  if (start < 0) return ''
+  return source.slice(start, start + 400)
+}
+
+check(
+  'E3 getItemLayout 不再二次除以列数',
+  !/Math\.floor\(index \/ numColumns\)/.test(pickGetItemLayout(files.list)) &&
+    !/Math\.floor\(index \/ numColumns\)/.test(pickGetItemLayout(files.onlineList)),
+  'FlatList 传进来的 index 已经是行号（多列时 data 被折成行），再除一次 → 双列定位落在目标的一半位置',
 )
 
 console.log('')

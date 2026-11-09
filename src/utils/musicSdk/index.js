@@ -8,6 +8,7 @@ import git from './git'
 import qishui from './qishui'
 // import yt from './yt'
 import { supportQuality } from './api-source'
+import { versionChars } from './versionChars'
 
 const sources = {
   sources: [
@@ -109,30 +110,33 @@ export const searchMusic = async({ name, singer, source: s, limit = 25 }) => {
   return (await Promise.all(tasks)).filter((s) => s)
 }
 
+/**
+ * 跨平台「找同一首歌」——**逐行移植 lx-music-desktop** 的
+ * `src/renderer/utils/musicSdk/index.js` → `findMusic`。
+ *
+ * 为什么必须照抄桌面版：
+ *   移动端旧实现比桌面版少了两道关键闸门，于是「换源」经常换到另一首歌：
+ *     1) 没有 `versionChars` 版本词校验 → 「晴天」会匹配到「晴天 (Live)」「晴天-伴奏」
+ *        「晴天 (DJ版)」；
+ *     2) 末了两级兜底是「歌名包含（不看歌手）」和「直接返回第一个搜索结果」——
+ *        名字只要沾一点边就当成同一首，最坏情况就是随便播一首别的歌。
+ *        桌面版**从不做这种兜底**，宁可返回空。
+ *
+ * 判定顺序（每个平台只挑一首，全部不满足就返回 null）：
+ *   ① 时长必须相近（±5 秒；任一侧未知时放行）
+ *   ② 歌名完全相等 + 歌手包含
+ *   ③ 歌手完全相等 + 歌名包含（且版本词一致）
+ *   ④ 专辑相等 + 歌手包含 + 歌名包含（且版本词一致）
+ * 之后把所有平台的入选结果按「匹配强度」排序，供上层逐个尝试。
+ */
 export const findMusic = async(musicInfo) => {
   const { name, singer, albumName, interval, source: s } = musicInfo
-  console.log('[在线匹配] ========== 开始匹配 ==========')
-  console.log(`[在线匹配] 输入信息: 歌名="${name}", 歌手="${singer}", 专辑="${albumName}", 时长="${interval}", 来源="${s}"`)
-
   const lists = await searchMusic({ name, singer, source: s, limit: 25 })
-  console.log(`[在线匹配] 搜索返回 ${lists.length} 个平台的结果`)
-
-  // 显示搜索结果详情
-  lists.forEach(source => {
-    console.log(`[在线匹配] [${source.source}] 返回 ${source.list.length} 条结果`)
-    source.list.slice(0, 5).forEach((item, i) => {
-      console.log(`[在线匹配]   ${i + 1}. "${item.name}" - "${item.singer}" (${item.interval || '未知'})`)
-    })
-  })
 
   const singersRxp = /、|&|;|；|\/|,|，|\|/
-  const sortSingle = (singer) =>
-    singersRxp.test(singer)
-      ? singer
-        .split(singersRxp)
-        .sort((a, b) => a.localeCompare(b))
-        .join('、')
-      : singer || ''
+  const sortSingle = (singer) => singersRxp.test(singer)
+    ? singer.split(singersRxp).sort((a, b) => a.localeCompare(b)).join('、')
+    : (singer || '')
   const sortMusic = (arr, callback) => {
     const tempResult = []
     for (let i = arr.length - 1; i > -1; i--) {
@@ -151,7 +155,7 @@ export const findMusic = async(musicInfo) => {
   }
   const getIntv = (interval) => {
     if (!interval) return 0
-    let intvArr = interval.split(':')
+    const intvArr = String(interval).split(':')
     let intv = 0
     let unit = 1
     while (intvArr.length) {
@@ -160,134 +164,69 @@ export const findMusic = async(musicInfo) => {
     }
     return intv
   }
-  const trimStr = (str) => (typeof str == 'string' ? str.trim() : str || '')
-  const filterStr = (str) =>
-    typeof str == 'string'
-      ? str.replace(/\s|'|\.|,|，|&|"|、|\(|\)|（|）|`|~|-|<|>|\||\/|\]|\[|!|！/g, '')
-      : String(str || '')
+  const trimStr = (str) => typeof str == 'string' ? str.trim() : (str || '')
+  const filterStr = (str) => typeof str == 'string'
+    ? str.replace(/\s|'|\.|,|，|&|"|、|\(|\)|（|）|`|~|-|<|>|\||\/|\]|\[|!|！/g, '')
+    : String(str || '')
   const fMusicName = filterStr(name).toLowerCase()
   const fSinger = filterStr(sortSingle(singer)).toLowerCase()
   const fAlbumName = filterStr(albumName).toLowerCase()
   const fInterval = getIntv(interval)
-  console.log(`[在线匹配] 清理后: 歌名="${fMusicName}", 歌手="${fSinger}", 专辑="${fAlbumName}", 时长=${fInterval}`)
 
-  const isEqualsInterval = (intv) => {
-    // 如果本地时长为0（如WebDAV文件），跳过时长匹配
-    if (!fInterval || !intv) return true
-    return Math.abs(fInterval - intv) < 5
+  // 时长：任一侧为 0（未知）时放行；都有值时要求相差不超过 5 秒
+  const isEqualsInterval = (intv) => Math.abs((fInterval || intv) - (intv || fInterval)) <= 5
+  // 版本词必须「同有同无」：目标没有 Live，候选带 live 就不算同一首
+  const isEqualsVersionMusicNameChar = (name) => {
+    for (const char of versionChars) {
+      if (name.includes(char) !== fMusicName.includes(char)) return false
+    }
+    return true
   }
-  const isIncludesName = (name) => fMusicName.includes(name) || name.includes(fMusicName)
-  const isIncludesSinger = (singer) =>
-    fSinger ? fSinger.includes(singer) || singer.includes(fSinger) : true
-  const isEqualsAlbum = (album) => (fAlbumName ? fAlbumName == album : true)
+  const isIncludesName = (name) => (fMusicName.includes(name) || name.includes(fMusicName)) &&
+    isEqualsVersionMusicNameChar(name)
+  const isIncludesSinger = (singer) => fSinger ? (fSinger.includes(singer) || singer.includes(fSinger)) : true
+  const isEqualsAlbum = (album) => fAlbumName ? fAlbumName == album : true
 
-  const result = lists
-    .map((source) => {
-      // 优先级1：歌名完全相等 + 歌手包含
-      for (const item of source.list) {
-        item.name = trimStr(item.name)
-        item.singer = trimStr(item.singer)
-        item.fSinger = filterStr(sortSingle(item.singer).toLowerCase())
-        item.fMusicName = filterStr(String(item.name ?? '').toLowerCase())
-        item.fAlbumName = filterStr(String(item.albumName ?? '').toLowerCase())
-        item.fInterval = getIntv(item.interval)
-
-        if (!isEqualsInterval(item.fInterval)) {
-          item.name = null
-          continue
-        }
-        if (item.fMusicName == fMusicName && isIncludesSinger(item.fSinger)) {
-          return item
-        }
+  const result = lists.map(source => {
+    for (const item of source.list) {
+      item.name = trimStr(item.name)
+      item.singer = trimStr(item.singer)
+      item.fSinger = filterStr(sortSingle(item.singer).toLowerCase())
+      item.fMusicName = filterStr(String(item.name ?? '').toLowerCase())
+      item.fAlbumName = filterStr(String(item.albumName ?? '').toLowerCase())
+      item.fInterval = getIntv(item.interval)
+      if (!isEqualsInterval(item.fInterval)) {
+        item.name = null
+        continue
       }
-      // 优先级2：歌手完全相等 + 歌名包含
-      for (const item of source.list) {
-        if (item.name == null) continue
-        if (item.fSinger == fSinger && isIncludesName(item.fMusicName)) {
-          return item
-        }
-      }
-      // 优先级3：专辑相等 + 歌手包含 + 歌名包含
-      for (const item of source.list) {
-        if (item.name == null) continue
-        if (
-          isEqualsAlbum(item.fAlbumName) &&
-          isIncludesSinger(item.fSinger) &&
-          isIncludesName(item.fMusicName)
-        ) {
-          return item
-        }
-      }
-      // 优先级4：歌名完全相等（不考虑歌手专辑）
-      for (const item of source.list) {
-        if (item.name == null) continue
-        if (item.fMusicName == fMusicName) {
-          return item
-        }
-      }
-      // 优先级5：歌名包含（不考虑歌手专辑）
-      for (const item of source.list) {
-        if (item.name == null) continue
-        if (isIncludesName(item.fMusicName)) {
-          return item
-        }
-      }
-      // 优先级6：返回第一个结果作为近似值
-      const firstValidItem = source.list.find(item => item.name != null)
-      if (firstValidItem) {
-        console.log(`[在线匹配] [${source.source}] 使用第一个结果作为近似值`)
-        return firstValidItem
-      }
-      return null
-    })
-    .filter((s) => s)
-
-  // 输出匹配结果日志
-  console.log('[在线匹配] ========== 匹配结果 ==========')
-  if (result.length > 0) {
-    console.log(`[在线匹配] 找到 ${result.length} 个匹配结果`)
-    result.forEach((item, i) => {
-      console.log(`[在线匹配]   ${i + 1}. ${item.source} - "${item.name}" - "${item.singer}" (${item.interval || '未知'})`)
-    })
-  } else {
-    console.log('[在线匹配] 未找到匹配结果')
-    console.log('[在线匹配] 失败原因分析:')
-    console.log(`[在线匹配]   - 本地歌名: "${name}"`)
-    console.log(`[在线匹配]   - 本地歌手: "${singer || '空'}"`)
-    console.log(`[在线匹配]   - 本地专辑: "${albumName || '空'}"`)
-    console.log(`[在线匹配]   - 本地时长: "${interval || '空'}"`)
-    console.log('[在线匹配]   - 搜索结果中没有完全匹配的歌曲')
-  }
+      // ② 歌名完全相等（版本词自然一致）+ 歌手包含
+      if (item.fMusicName == fMusicName && isIncludesSinger(item.fSinger)) return item
+    }
+    for (const item of source.list) {
+      if (item.name == null) continue
+      // ③ 歌手完全相等 + 歌名包含（版本词一致）
+      if (item.fSinger == fSinger && isIncludesName(item.fMusicName)) return item
+    }
+    for (const item of source.list) {
+      if (item.name == null) continue
+      // ④ 专辑相等 + 歌手包含 + 歌名包含（版本词一致）
+      if (isEqualsAlbum(item.fAlbumName) && isIncludesSinger(item.fSinger) && isIncludesName(item.fMusicName)) return item
+    }
+    // 都不满足：这个平台没有同一首歌。**不再退回「第一个结果」**。
+    return null
+  }).filter(s => s)
 
   const newResult = []
   if (result.length) {
-    newResult.push(
-      ...sortMusic(
-        result,
-        (item) =>
-          item.fSinger == fSinger && item.fMusicName == fMusicName && item.interval == interval,
-      ),
-    )
-    newResult.push(
-      ...sortMusic(
-        result,
-        (item) =>
-          item.fMusicName == fMusicName && item.fSinger == fSinger && item.fAlbumName == fAlbumName,
-      ),
-    )
-    newResult.push(
-      ...sortMusic(result, (item) => item.fSinger == fSinger && item.fMusicName == fMusicName),
-    )
-    newResult.push(
-      ...sortMusic(result, (item) => item.fMusicName == fMusicName && item.interval == interval),
-    )
-    newResult.push(
-      ...sortMusic(result, (item) => item.fSinger == fSinger && item.interval == interval),
-    )
-    newResult.push(...sortMusic(result, (item) => item.interval == interval))
-    newResult.push(...sortMusic(result, (item) => item.fMusicName == fMusicName))
-    newResult.push(...sortMusic(result, (item) => item.fSinger == fSinger))
-    newResult.push(...sortMusic(result, (item) => item.fAlbumName == fAlbumName))
+    newResult.push(...sortMusic(result, item => item.fSinger == fSinger && item.fMusicName == fMusicName && item.interval == interval))
+    newResult.push(...sortMusic(result, item => item.fMusicName == fMusicName && item.fSinger == fSinger && item.fAlbumName == fAlbumName))
+    newResult.push(...sortMusic(result, item => item.fSinger == fSinger && item.fMusicName == fMusicName))
+    newResult.push(...sortMusic(result, item => item.fMusicName == fMusicName && item.interval == interval))
+    newResult.push(...sortMusic(result, item => item.fSinger == fSinger && item.interval == interval))
+    newResult.push(...sortMusic(result, item => item.interval == interval))
+    newResult.push(...sortMusic(result, item => item.fMusicName == fMusicName))
+    newResult.push(...sortMusic(result, item => item.fSinger == fSinger))
+    newResult.push(...sortMusic(result, item => item.fAlbumName == fAlbumName))
     for (const item of result) {
       delete item.fSinger
       delete item.fMusicName
@@ -296,6 +235,10 @@ export const findMusic = async(musicInfo) => {
     }
     newResult.push(...result)
   }
-  // log.info(newResult)
+
+  if (typeof console !== 'undefined') {
+    console.log(`[在线匹配] "${name}" - "${singer}" (${interval || '?'}) → 命中 ${newResult.length} 个平台` +
+      (newResult.length ? '：' + newResult.map(m => `${m.source}:"${m.name}"`).join(' / ') : ''))
+  }
   return newResult
 }

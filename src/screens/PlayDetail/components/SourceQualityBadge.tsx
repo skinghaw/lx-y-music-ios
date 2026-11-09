@@ -133,11 +133,11 @@ const styles = createStyle({
     flexShrink: 0,
     marginLeft: 6,
   },
-  // 竖向排列（iPad 横屏：贴在播放按钮左侧）。右对齐让两个徽标的右边缘齐平，
-  // 与右边那一列按钮的左边缘形成一条竖直参考线。
+  // 竖向排列（iPad 横屏：贴在播放按钮左侧）。两个徽标**居中对齐**——
+  // 右对齐时 QQ 与 SQ 宽度不同会显得参差（用户反馈「不美观」）。
   col: {
     flexDirection: 'column',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'center',
   },
   qualityTouch: {

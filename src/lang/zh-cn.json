@@ -135,6 +135,7 @@
   "list_sort": "排序歌曲",
   "list_refresh_info": "刷新歌曲信息",
   "list_refresh_info_running": "正在刷新歌曲信息…",
+  "list_refresh_info_progress": "正在刷新歌曲信息 {done}/{total}…",
   "list_refresh_info_empty": "这个歌单里没有在线歌曲",
   "list_refresh_info_done": "刷新完成：共 {total} 首，补全 {updated} 首",
   "list_refresh_info_failed": "刷新失败，请检查网络或平台登录状态",

@@ -115,18 +115,29 @@ const models = [
 
 // ---------------------------------------------------------------------------
 // ④ iPad 横屏双列 getItemLayout 必须按行折算
+//
+// ⚠️ 2026-11-09 更正：FlatList 在 numColumns > 1 时会把 data 折成「行」，
+// 并把 getItemCount 改成 ceil(len / numColumns) —— 传给 getItemLayout 的 index
+// **已经是行号**。旧断言要求再除一次 numColumns，等于把 offset 压成一半，
+// 双列下每次程序化定位都落在目标的一半位置（用户实测「竖屏定位准、横屏不准」）。
+// 现在断言反过来：不许二次除，且两处实现必须同源。
 // ---------------------------------------------------------------------------
 {
-  const list = stripComments(read('src/screens/Home/Views/Mylist/MusicList/List.tsx'))
-  const layout = list.slice(list.indexOf('const getItemLayout'))
-  const body = layout.slice(0, layout.indexOf('}\n') + 2)
-  if (!/Math\.floor\(index \/ numColumns\)/.test(body)) {
-    reasons.push('Mylist/MusicList/List.tsx: 双列 getItemLayout 没有按行折算（长列表定位/渲染窗口错位）')
+  const pickLayout = (source) => {
+    const start = source.indexOf('getItemLayout')
+    return start < 0 ? '' : source.slice(start, start + 400)
   }
-  // 与 OnlineList 的同名实现必须同源
-  const online = stripComments(read('src/components/OnlineList/List.tsx'))
-  if (!/Math\.floor\(index \/ numColumns\)/.test(online)) {
-    reasons.push('OnlineList/List.tsx: 双列 getItemLayout 基准实现丢失')
+  const list = pickLayout(stripComments(read('src/screens/Home/Views/Mylist/MusicList/List.tsx')))
+  if (!list) {
+    reasons.push('Mylist/MusicList/List.tsx: getItemLayout 丢失（长列表定位/渲染窗口会失效）')
+  } else if (/Math\.floor\(index \/ numColumns\)/.test(list)) {
+    reasons.push('Mylist/MusicList/List.tsx: getItemLayout 二次除以列数（双列定位落在目标一半位置）')
+  }
+  const online = pickLayout(stripComments(read('src/components/OnlineList/List.tsx')))
+  if (!online) {
+    reasons.push('OnlineList/List.tsx: getItemLayout 基准实现丢失')
+  } else if (/Math\.floor\(index \/ numColumns\)/.test(online)) {
+    reasons.push('OnlineList/List.tsx: getItemLayout 二次除以列数（双列定位落在目标一半位置）')
   }
 }
 

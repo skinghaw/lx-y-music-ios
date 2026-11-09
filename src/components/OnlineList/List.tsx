@@ -302,9 +302,10 @@ const List = forwardRef<ListType, ListProps>(
       )
     }, [])
     const getkey: FlatListType['keyExtractor'] = (item) => (item as { playHistoryId?: string }).playHistoryId ?? item.id
+    // ⚠️ `index` 已经是行号（FlatList 在多列时把 data 折成行、getItemCount 也是行数），
+    // 不能再除以 numColumns —— 多除一次会让 offset 只剩一半，双列下每次定位都偏。
     const getItemLayout: FlatListType['getItemLayout'] = (data, index) => {
-      const rowIndex = Math.floor(index / numColumns)
-      return { length: ITEM_HEIGHT, offset: ITEM_HEIGHT * rowIndex, index }
+      return { length: ITEM_HEIGHT, offset: ITEM_HEIGHT * index, index }
     }
 
     const refreshControl = useMemo(

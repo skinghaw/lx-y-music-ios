@@ -59,7 +59,7 @@ const TogglePlayBtn = ({ size }: { size: number }) => {
 
 const MIN_SIZE = BTN_WIDTH * 1.5
 // 徽标列与「上一首」按钮左边缘之间的水平间隔（pt）
-const BADGE_GAP = 16
+const BADGE_GAP = 20
 
 export default () => {
   const { onLayout, height, width } = useLayout()
@@ -74,12 +74,23 @@ export default () => {
   )
   const gap = size * 0.5
   const groupWidth = size * 3 + gap * 2
-  // iPad 横屏：平台/音质徽标放到三个按钮左侧、竖向排列，且**不参与布局** ——
-  // 用绝对定位贴在按钮组左边，这样 onLayout 量到的 width/height 与之前完全一致，
-  // 按钮的位置、大小一点都不会变（用户明确要求不能动原按钮）。
-  // 右边缘对齐 = 徽标列右边界与按钮组左边界保持 BADGE_GAP，视觉上竖排一列。
-  const badgeRight = width > 0 ? Math.round((width - groupWidth) / 2 - BADGE_GAP) : 0
-  const showVerticalBadge = isWideScreen && badgeRight > 0
+  // iPad 横屏：平台 / 音质徽标放到三个按钮**左侧**、竖向并列居中，且不参与布局
+  // （绝对定位，onLayout 量到的 width/height 不变 → 按钮位置和大小一点不动）。
+  //
+  // 定位算法（右边缘对齐一条竖线）：按钮组在 content 里是居中的，
+  //   按钮组左边缘 groupLeft = (width - groupWidth) / 2
+  //   徽标列右边缘应为 groupLeft - BADGE_GAP
+  // 绝对定位的 `right` 是「元素右边缘到容器右边缘的距离」，所以
+  //   right = width - (groupLeft - BADGE_GAP) = (width + groupWidth) / 2 + BADGE_GAP
+  // ⚠️ 旧实现写成 (width - groupWidth)/2 - BADGE_GAP，符号反了：算出来的是
+  // 「贴到容器右半边」，徽标实际落在按钮组**右侧**（用户看到的就是「没在左边」）。
+  const groupLeft = width > 0 ? Math.round((width - groupWidth) / 2) : 0
+  // 徽标列与按钮组之间的间距：按「按钮组左边还剩多少空间」自适应（8~20pt）。
+  // 不写死 20：iPad 分栏/分屏时 ControlBtn 可能只有 300pt 出头，写死会把徽标顶出容器。
+  const gapToButtons = Math.max(8, Math.min(BADGE_GAP, groupLeft - 40))
+  const badgeRight = Math.round(groupLeft + groupWidth + gapToButtons)
+  // 左边至少要留得下一列徽标（约 36pt）；实在挤不下就退回标题行显示（Header 里那套）。
+  const showVerticalBadge = isWideScreen && width > 0 && groupLeft >= 30
 
   return (
     <View style={{ ...styles.content, gap }} onLayout={onLayout}>

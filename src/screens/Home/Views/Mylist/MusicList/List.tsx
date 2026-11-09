@@ -74,6 +74,15 @@ const List = forwardRef<ListType, ListProps>(
     // 页首次上屏时原生安全区插图的一次性变化会把 contentOffset 抬到 0 以上，
     // 整页上移、标题被顶到刘海后面（返回再进就正常）。
     const phantomGuard = usePhantomScrollGuard(flatListRef as any)
+    // ---- 定位校正：头部高度 / 视口高度 -------------------------------------
+    // `scrollToIndex` 用的是 getItemLayout 给的 offset，而那个 offset **不含
+    // ListHeaderComponent 的高度**（本列表的头是 PageTopInset + 歌单信息卡片）。
+    // 头部越高，定位偏得越明显：竖屏头部较矮还看得出来，iPad 横屏右栏的头部更高，
+    // 于是同一段代码「竖屏准、横屏不准」（用户实测）。
+    // 这里自己量两个数，用 scrollToOffset 精确算：offset = 头高 + 行号*行高 - 视口*0.32。
+    const headerHeightRef = useRef(0)
+    const viewportHeightRef = useRef(0)
+    const pendingJumpToPlayingRef = useRef(false)
     const [currentList, setList] = useState<LX.List.ListMusics>([])
     // 当前列表数据的镜像引用 + 版本号：handleChange / musicInfoUpdate 时原地更新行对象，
     // 保持 data 数组引用不变 → FlatList(VirtualizedList) 不重算渲染窗口，
@@ -116,10 +125,7 @@ const List = forwardRef<ListType, ListProps>(
     const selectedListRef = useRef<LX.List.ListMusics>([])
     const currentListIdRef = useRef('')
     const waitJumpListPositionRef = useRef(false)
-    // 「滚到正在播放那首」的待办标记：由 state_event.mylistJumpToPlaying 置位。
-    // 与 waitJumpListPositionRef 分开：后者只在首次挂载时生效，而这里是每次点击
-    // 歌单都要重新生效（含「点的就是当前这张歌单、列表不会重新载入」的情况）。
-    const pendingJumpToPlayingRef = useRef(false)
+    // 「滚到正在播放那首」的待办标记见上方 pendingJumpToPlayingRef（与头高测量一起声明）
     // 列信息必须响应式：iPad 旋转/分屏跨过宽高比阈值时重新计算，
     // 否则 useRef 固化挂载时刻的值，numColumns 永不更新。
     // numColumns 变更时 FlatList 必须重挂载（见下方 key），否则 RN 会报错。
@@ -132,6 +138,30 @@ const List = forwardRef<ListType, ListProps>(
     // [] 依赖的 effect（首次载入定位到当前播放歌曲）内需要读到最新列数，用 ref 镜像
     const rowInfoRef = useRef(rowInfo)
     rowInfoRef.current = rowInfo
+
+    /**
+     * 滚到第 rowIndex 行（行 = 屏幕上的一整行，双列时两首算一行）。
+     *
+     * 优先用 scrollToOffset 自己算偏移（含头高），这样竖屏/横屏、单列/双列都精确；
+     * 头部还没量到高度时退回 scrollToIndex（此时误差只来自头高）。
+     */
+    const scrollToRowIndex = useCallback((rowIndex: number, animated = false) => {
+      if (rowIndex < 0) return false
+      const headerHeight = headerHeightRef.current
+      const viewport = viewportHeightRef.current
+      if (headerHeight > 0 && viewport > 0) {
+        // 让目标行落在视口上方约 1/3 处：上面留一点上下文，又不会贴着头底
+        const offset = Math.max(0, headerHeight + rowIndex * ITEM_HEIGHT - viewport * 0.32)
+        flatListRef.current?.scrollToOffset({ offset, animated })
+        return true
+      }
+      try {
+        flatListRef.current?.scrollToIndex({ index: rowIndex, viewPosition: 0.32, animated })
+        return true
+      } catch {
+        return false
+      }
+    }, [])
     const isShowAlbumName = useSettingValue('list.isShowAlbumName')
     const isShowInterval = useSettingValue('list.isShowInterval')
     const isShowSource = useSettingValue('list.isShowSource')
@@ -202,12 +232,7 @@ const List = forwardRef<ListType, ListProps>(
         try {
           // 程序化定位到当前播放：先停用幽灵守卫，避免定位结果被拉回顶部
           phantomGuard.stop()
-          flatListRef.current?.scrollToIndex({
-            index: Math.floor(playIndex / (rowInfoRef.current.rowNum ?? 1)),
-            viewPosition: 0.3,
-            animated: false,
-          })
-          return true
+          return scrollToRowIndex(Math.floor(playIndex / (rowInfoRef.current.rowNum ?? 1)))
         } catch {
           return false
         }
@@ -265,13 +290,9 @@ const List = forwardRef<ListType, ListProps>(
                     try {
                       // 程序化定位到当前播放：先停用幽灵守卫，避免定位结果被拉回顶部
                       phantomGuard.stop()
-                      flatListRef.current?.scrollToIndex({
-                        index: Math.floor(
-                          playerState.playInfo.playIndex / (rowInfoRef.current.rowNum ?? 1),
-                        ),
-                        viewPosition: 0.3,
-                        animated: false,
-                      })
+                      scrollToRowIndex(Math.floor(
+                        playerState.playInfo.playIndex / (rowInfoRef.current.rowNum ?? 1),
+                      ))
                       return
                     } catch {}
                   }
@@ -370,15 +391,9 @@ const List = forwardRef<ListType, ListProps>(
       const columns = rowInfoRef.current.rowNum ?? 1
       // 等一帧：切歌与新行数据到齐后再定位，否则可能滚到旧布局上
       requestAnimationFrame(() => {
-        try {
-          flatListRef.current?.scrollToIndex({
-            index: Math.floor(visibleIndex / columns),
-            viewPosition: 0.4,
-            animated: true,
-          })
-        } catch {}
+        scrollToRowIndex(Math.floor(visibleIndex / columns), true)
       })
-    }, [activeIndex, visibleList])
+    }, [activeIndex, visibleList, scrollToRowIndex])
 
     const handlePlay = (index: number) => {
       void playList(listState.activeListId, index)
@@ -536,13 +551,38 @@ const List = forwardRef<ListType, ListProps>(
       }
     }, [])
     const getkey: FlatListType['keyExtractor'] = (item) => item.id
-    // 双列（iPad 横屏）时必须按「行」折算偏移：offset = ITEM_HEIGHT × floor(index / numColumns)。
-    // 旧实现用 ITEM_HEIGHT × index，把同一行里的第二列当成新的一行，误差随下标线性放大 ——
-    // 表现为长列表滚到后部出现大片空白、scrollToIndex 定位到错误位置。
-    // 与 OnlineList/List.tsx 的同名实现保持同一公式。
+    // 头高 / 视口高：定位用 scrollToOffset 自己算偏移，必须知道这两个数
+    const handleHeaderLayout = (e: { nativeEvent: { layout: { height: number } } }) => {
+      const height = e.nativeEvent.layout.height
+      if (Math.abs(height - headerHeightRef.current) < 1) return
+      headerHeightRef.current = height
+      // 头高变化（首帧测得、或页头内容变高变矮）时，把还没消费掉的定位请求补做一次
+      if (pendingJumpToPlayingRef.current) {
+        const id = listState.activeListId
+        requestAnimationFrame(() => {
+          if (!pendingJumpToPlayingRef.current) return
+          if (playerState.playMusicInfo.listId != id) return
+          const playIndex = playerState.playInfo.playIndex
+          if (playIndex == null || playIndex < 0) return
+          if (!listDataRef.current.length) return
+          phantomGuard.stop()
+          scrollToRowIndex(Math.floor(playIndex / (rowInfoRef.current.rowNum ?? 1)))
+          pendingJumpToPlayingRef.current = false
+        })
+      }
+    }
+    const handleListLayout = (e: { nativeEvent: { layout: { height: number } } }) => {
+      viewportHeightRef.current = e.nativeEvent.layout.height
+    }
+    // ⚠️ 这里的 `index` 已经是**行号**，不要再除以 numColumns。
+    // FlatList 在 numColumns > 1 时会把 data 折成「行」，同时把 getItemCount 改成
+    // ceil(len / numColumns)，再原样把 getItemLayout 交给 VirtualizedList ——
+    // 也就是说 VirtualizedList 用它自己的行下标来调用这个函数。
+    // 旧实现又除了一次 numColumns（offset 只有正确值的一半），于是：
+    //   竖屏（1 列）÷1 无事，横屏（2 列）每次定位都落在目标的一半位置
+    //   —— 用户实测「竖屏定位准、横屏定位不准」。
     const getItemLayout: FlatListType['getItemLayout'] = (data, index) => {
-      const rowIndex = Math.floor(index / numColumns)
-      return { length: ITEM_HEIGHT, offset: ITEM_HEIGHT * rowIndex, index }
+      return { length: ITEM_HEIGHT, offset: ITEM_HEIGHT * index, index }
     }
 
     return (
@@ -551,10 +591,15 @@ const List = forwardRef<ListType, ListProps>(
         {...phantomGuard.props}
         onScroll={(e) => { phantomGuard.props.onScroll(e); handleScroll(e) }}
         style={styles.list}
+        onLayout={handleListLayout}
         contentContainerStyle={{ paddingBottom: bottomInset }}
         // 就地过滤：命中的行仍由**这一个** FlatList 渲染，不另开结果列表
         data={visibleList}
-        ListHeaderComponent={header}
+        // 包一层只为了量头高（定位要按「头高 + 行号×行高」算偏移）。
+        // 不加样式、不加额外内边距，视觉与直接传 header 完全一致。
+        ListHeaderComponent={header ? (
+          <View onLayout={handleHeaderLayout}>{header}</View>
+        ) : null}
         ListEmptyComponent={isFiltering ? (
           <View style={styles.empty}>
             <Text color={theme['c-font-label']}>{t('list_search_empty')}</Text>

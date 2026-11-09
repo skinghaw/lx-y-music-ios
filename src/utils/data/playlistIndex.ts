@@ -27,8 +27,9 @@ export interface PlaylistIndexCache {
  * 索引缓存版本。改动平台字段映射（例如 QQ 收藏歌单的 name/dissid）时必须 +1：
  * 缓存优先策略下，旧缓存里存的是**解析失败的空名称**，不失效的话用户永远看不到修复。
  * v2：QQ 收藏歌单补齐 name / disstid / cover 字段映射
+ * v3：QQ 收藏歌单改用数字 uin（v2 的包已经把「空壳」结果写进了缓存，必须再失效一次）
  */
-const INDEX_CACHE_VERSION = 2
+const INDEX_CACHE_VERSION = 3
 
 export interface PlaylistIndexCacheSummaryItem {
   key: string

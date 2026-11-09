@@ -1,6 +1,5 @@
 import musicSdk from '@/utils/musicSdk'
 import { getListMusics, updateListMusics } from '@/core/list'
-import { toast } from '@/utils/tools'
 import { fetchQualityTypes, mergeQualityTypes, type QualityTypes } from './qualityDetail'
 
 /**
@@ -73,16 +72,32 @@ const scoreCandidate = (
   return score
 }
 
+/** 单次搜索的硬上界：接口挂住时不能让整批刷新永远卡死（见下方 refreshMusicInfoList 注释） */
+const SEARCH_TIMEOUT = 8000
+
+const withTimeout = async<T,>(promise: Promise<T>, ms: number, label: string): Promise<T | null> => {
+  return await new Promise<T | null>((resolve) => {
+    const timer = setTimeout(() => {
+      console.warn(`[refreshMusicInfo] ${label} 超时（${ms}ms），跳过这一首`)
+      resolve(null)
+    }, ms)
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value) },
+      () => { clearTimeout(timer); resolve(null) },
+    )
+  })
+}
+
 const searchOnSource = async(source: string, name: string, singer: string): Promise<LX.Music.MusicInfoOnline[]> => {
   const sdk = (musicSdk as any)[source]
   if (!sdk?.musicSearch?.search) return []
   const keyword = `${name} ${singer}`.trim()
-  try {
-    const result: any = await sdk.musicSearch.search(keyword, 1, 20, 0, { enableSerpApi: false })
-    return Array.isArray(result?.list) ? result.list : []
-  } catch {
-    return []
-  }
+  const result: any = await withTimeout(
+    sdk.musicSearch.search(keyword, 1, 20, 0, { enableSerpApi: false }),
+    SEARCH_TIMEOUT,
+    `search:${source}`,
+  )
+  return Array.isArray(result?.list) ? result.list : []
 }
 
 /**
@@ -150,6 +165,12 @@ export interface RefreshResult {
 /**
  * 刷新一条歌单里所有在线歌曲的元信息（本地文件会被跳过）。
  *
+ * ⚠️ 分批落盘（2026-11-09 用户实测「刷新之后没有任何变化、也没有提示」的根因）：
+ * 旧实现把所有更新攒在内存里，等 `Promise.all` 全部跑完才写一次。而平台上任意一个
+ * 搜索请求挂住（部分接口没有内置 timeout），整批就永远不结束 —— 于是一首都不会写盘、
+ * 结尾的 toast 也永远不会出现，用户看到的就是「点了刷新，什么都没发生」。
+ * 现在：单次搜索有 8s 上界 + 每 8 首就落一次盘，中途卡住也已经有可见结果。
+ *
  * @param listId 歌单 id
  * @param onProgress 进度回调（用于给用户一个「正在刷新 3/57」的反馈）
  */
@@ -162,8 +183,24 @@ export const refreshMusicInfoList = async(
   const total = targets.length
   if (!total) return { total: 0, updated: 0 }
 
-  const updates: Array<{ id: string, musicInfo: LX.Music.MusicInfo }> = []
+  let updated = 0
   let done = 0
+  // 待落盘缓冲：攒够 FLUSH_SIZE 或流程结束时写一次
+  let buffer: Array<{ id: string, musicInfo: LX.Music.MusicInfo }> = []
+  const FLUSH_SIZE = 8
+
+  const flush = async() => {
+    if (!buffer.length) return
+    const batch = buffer
+    buffer = []
+    try {
+      await updateListMusics(batch)
+      updated += batch.length
+    } catch (err: any) {
+      console.warn('[refreshMusicInfo] 写入失败', err?.message ?? err)
+    }
+  }
+
   // 并发 3：既要快，也别把平台接口打出风控（搜索接口对短时间高频调用很敏感）
   const CONCURRENCY = 3
   let cursor = 0
@@ -171,6 +208,7 @@ export const refreshMusicInfoList = async(
   const worker = async() => {
     while (cursor < targets.length) {
       const item = targets[cursor++]
+      let handled = false
       try {
         const candidates = await searchOnSource(item.source, item.name, item.singer)
         if (candidates.length) {
@@ -190,7 +228,28 @@ export const refreshMusicInfoList = async(
               !Object.keys(((best.meta as any)?._qualitys) ?? {}).length
             const qualityTypes = needQuality ? await fetchQualityTypes(best) : null
             const merged = mergeMeta(item, best, qualityTypes)
-            if (merged) updates.push({ id: merged.id, musicInfo: merged })
+            if (merged) {
+              buffer.push({ id: merged.id, musicInfo: merged })
+              if (buffer.length >= FLUSH_SIZE) await flush()
+            }
+            handled = true
+          }
+        }
+        // 搜索没命中（名字对不上 / 平台搜索被限流 / 这首本来就没有搜索结果）时，
+        // 退一步：直接用歌单里这首歌**自己的** id 查音质明细。
+        // 导入歌单的 meta 里本来就带 hash / songId，不依赖搜索也能拿到档位 ——
+        // 这是「音质标补不上」的另一半答案。
+        if (!handled) {
+          const hasQuality = Object.keys(((item.meta as any)?._qualitys) ?? {}).length > 0
+          if (!hasQuality) {
+            const qualityTypes = await fetchQualityTypes(item)
+            if (qualityTypes) {
+              const nextMeta = { ...((item.meta ?? {}) as any) }
+              if (mergeQualityTypes(nextMeta, qualityTypes)) {
+                buffer.push({ id: item.id, musicInfo: { ...item, meta: nextMeta } })
+                if (buffer.length >= FLUSH_SIZE) await flush()
+              }
+            }
           }
         }
       } catch {
@@ -201,16 +260,10 @@ export const refreshMusicInfoList = async(
     }
   }
 
+  if (global.lx.isEnableLog) console.log('[refreshMusicInfo] 开始', { listId, total })
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, targets.length) }, worker))
+  await flush()
+  if (global.lx.isEnableLog) console.log('[refreshMusicInfo] 结束', { listId, total, updated })
 
-  if (updates.length) {
-    try {
-      await updateListMusics(updates)
-    } catch (err: any) {
-      toast(`刷新失败：${err?.message ?? err}`)
-      throw err
-    }
-  }
-
-  return { total, updated: updates.length }
+  return { total, updated }
 }

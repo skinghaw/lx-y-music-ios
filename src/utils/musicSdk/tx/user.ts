@@ -794,42 +794,15 @@ export default {
     }
 
     try {
-      const euin = this.extractEuin(cookie)
-      if (!euin) {
-        throw new Error('Cookie中未找到euin')
-      }
-
-      const payload = {
-        comm: { ct: 24, cv: 1800 },
-        req_0: {
-          module: 'music.musicasset.PlaylistFavRead',
-          method: 'CgiGetPlaylistFavInfo',
-          param: {
-            uin: euin,
-            offset: (page - 1) * pageSize,
-            size: pageSize,
-          },
-        },
-      }
-
-      const body = await this.sendSignedRequest(payload)
-
-      if (body.code !== 0 || body.req_0?.code !== 0) {
-        throw new Error('获取收藏歌单失败')
-      }
-
-      const data = body.req_0?.data || {}
-      const playlists = data.v_list || []
-      const total = data.total || data.number || 0
-
-      txLog.info('获取收藏歌单成功', { count: playlists.length, total })
-      // 打印首条原始字段：PlaylistFavRead 的响应字段在各版本/各账号之间差异很大，
-      // 之前连续两次按「猜字段名」修都是空白（用户实测两个空白卡片）——
-      // 留一条原始样本，下次定位不用再猜。
-      if (playlists[0]) {
-        try {
-          txLog.info('收藏歌单首条原始数据', JSON.stringify(playlists[0]).substring(0, 1200))
-        } catch {}
+      // ⚠️ uin 用**数字 uin**，不要用 euin。
+      // `CgiGetPlaylistFavInfo` 的 uin 是音乐号（数字），传加密 euin 在部分账号下
+      // 不会报错，而是返回几条字段全空的记录 —— 表现就是「收藏歌单里有 2 个空白卡片、
+      // 点进去一直加载」。这里两个都试：先用数字 uin，结果全是空壳再退 euin。
+      const uinCandidates = [this.extractUin(cookie), this.extractEuin(cookie)]
+        .filter((v): v is string => !!v)
+        .filter((v, i, arr) => arr.indexOf(v) === i)
+      if (!uinCandidates.length) {
+        throw new Error('Cookie中未找到uin/euin')
       }
 
       /** 响应里同一含义可能落在多个键上，也可能被多包一层（content / playlist） */
@@ -849,32 +822,66 @@ export default {
         return undefined
       }
 
-      return {
-        list: playlists.map((p: any) => {
-          const name = String(pick(p, ['name', 'dirName', 'dirname', 'dissname', 'title', 'playlistName', 'listName']) ?? '')
-          const id = String(pick(p, ['dissid', 'tid', 'disstid', 'dirId', 'id']) ?? '')
-          return {
-            id,
-            tid: pick(p, ['tid']) ?? id,
-            dirid: pick(p, ['dirId', 'dirid']),
-            // 收藏歌单取详情走的是 disstid（远程歌单 id），与自建歌单的 tid 不一定相等
-            disstid: pick(p, ['dissid', 'disstid', 'tid']) ?? id,
-            name,
-            cover: String(pick(p, ['logo', 'albumPicUrl', 'picUrl', 'cover', 'img', 'bigpicUrl']) ?? ''),
-            songCount: Number(pick(p, ['songnum', 'songNum', 'song_num', 'count', 'songCount']) ?? 0) || 0,
-            desc: String(pick(p, ['desc', 'intro', 'dissdesc']) ?? ''),
-            isFavorites: false,
-            isCollected: true,
-            nickname: String(pick(p, ['nickname', 'nick', 'uin', 'creator']) ?? ''),
-            createTime: pick(p, ['createtime', 'createTime']),
-            updateTime: pick(p, ['updateTime', 'updatetime']),
-          }
-        }),
-        total,
-        page,
-        pageSize,
-        hasMore: data.hasmore === 1,
+      const mapList = (playlists: any[]) => playlists.map((p: any) => {
+        const name = String(pick(p, ['name', 'dirName', 'dirname', 'dissname', 'title', 'playlistName', 'listName']) ?? '')
+        const id = String(pick(p, ['dissid', 'tid', 'disstid', 'dirId', 'id']) ?? '')
+        return {
+          id,
+          tid: pick(p, ['tid']) ?? id,
+          dirid: pick(p, ['dirId', 'dirid']),
+          // 收藏歌单取详情走的是 disstid（远程歌单 id），与自建歌单的 tid 不一定相等
+          disstid: pick(p, ['dissid', 'disstid', 'tid']) ?? id,
+          name,
+          cover: String(pick(p, ['logo', 'albumPicUrl', 'picUrl', 'cover', 'img', 'bigpicUrl']) ?? ''),
+          songCount: Number(pick(p, ['songnum', 'songNum', 'song_num', 'count', 'songCount']) ?? 0) || 0,
+          desc: String(pick(p, ['desc', 'intro', 'dissdesc']) ?? ''),
+          isFavorites: false,
+          isCollected: true,
+          nickname: String(pick(p, ['nickname', 'nick', 'uin', 'creator']) ?? ''),
+          createTime: pick(p, ['createtime', 'createTime']),
+          updateTime: pick(p, ['updateTime', 'updatetime']),
+        }
+      })
+
+      let lastResult: any = null
+      for (const uin of uinCandidates) {
+        const payload = {
+          comm: { ct: 24, cv: 1800 },
+          req_0: {
+            module: 'music.musicasset.PlaylistFavRead',
+            method: 'CgiGetPlaylistFavInfo',
+            param: {
+              uin,
+              offset: (page - 1) * pageSize,
+              size: pageSize,
+            },
+          },
+        }
+
+        const body = await this.sendSignedRequest(payload)
+        if (body.code !== 0 || body.req_0?.code !== 0) {
+          txLog.warn('[getFavPlaylists] 接口返回码异常', { uin: String(uin).slice(0, 6), code: body.code, reqCode: body.req_0?.code })
+          continue
+        }
+
+        const data = body.req_0?.data || {}
+        const rawList: any[] = data.v_list || []
+        const total = data.total || data.number || 0
+        const list = mapList(rawList)
+        // 原始样本只在开了日志时打一次，方便下次定位字段（不再靠猜）
+        if (rawList[0]) {
+          try {
+            txLog.info('收藏歌单首条原始数据', JSON.stringify(rawList[0]).substring(0, 1200))
+          } catch {}
+        }
+        // 判定「有效」：至少有一条能拿到名字或 id —— 全是空壳说明用错了 uin
+        const valid = list.some((p) => !!p.name || !!p.id)
+        txLog.info('获取收藏歌单', { uin: String(uin).slice(0, 6), count: list.length, total, valid })
+        lastResult = { list, total, page, pageSize, hasMore: data.hasmore === 1 }
+        if (valid || !list.length) return lastResult
       }
+
+      return lastResult ?? { list: [], total: 0, page, pageSize, hasMore: false }
     } catch (error: any) {
       if (retryNum < maxRetries) {
         await new Promise(resolve => setTimeout(resolve, retryDelay))
