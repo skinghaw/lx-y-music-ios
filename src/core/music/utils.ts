@@ -16,6 +16,7 @@ import { apis } from '@/utils/musicSdk/api-source'
 import { log } from '@/utils/log'
 import { state as userApiState } from '@/store/userApi'
 import { sortOtherSourceByStrategy } from './toggleOrder'
+import { isForceToggle } from './toggleRequest'
 
 const isEnableUserApiLog = () => global.lx.isEnableUserApiLog
 
@@ -779,7 +780,9 @@ export const handleGetOnlineMusicUrl = async({
   userApiLog.info(`[在线播放] 是否允许换源: ${allowToggleSource}`)
 
   const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
-  if (cachedUrl && !isRefresh) {
+  // 强制换源要跳过缓存：缓存里存的正是这个放不出声的源取回的地址
+  const forceToggle = isForceToggle(musicInfo.id)
+  if (cachedUrl && !isRefresh && !forceToggle) {
     userApiLog.info('[在线播放] 命中缓存，直接返回播放地址')
     userApiLog.info('[在线播放] ========== 获取成功 ==========')
     return { url: cachedUrl, musicInfo, quality: targetQuality, isFromCache: true }
@@ -829,44 +832,57 @@ export const handleGetOnlineMusicUrl = async({
   const availableQualities = Object.keys(musicInfo.meta._qualitys ?? {}) as LX.Quality[]
   const fallbackQualities = buildQualityFallbackChain(targetQuality, availableQualities)
 
+  /**
+   * 换到别的平台重新取链。抽成函数是因为它现在有两个入口：
+   *   ① 本源所有音质都失败（原版路径）
+   *   ② 失败链明确要求「换平台」（forceToggle）—— 此时本源能返回地址但放不出声，
+   *      不跳过就永远在原地打转。
+   */
+  const toggleToOtherSource = async(err: any) => {
+    if (!allowToggleSource) {
+      throw err
+    }
+
+    if (err?.message == requestMsg.tooManyRequests) {
+      throw err
+    }
+
+    userApiLog.info('[在线播放] 尝试切换到其他音源...')
+    onToggleSource()
+
+    return getOtherSource(musicInfo).then(async(_otherSource) => {
+      // 按用户设置的「参与音源顺序 / 平台优先级」重排候选（上游顺序不可控）
+      const otherSource = sortOtherSourceByStrategy(_otherSource)
+      userApiLog.info(`[在线播放] 搜索到 ${otherSource.length} 个其他音源（已按策略排序）`)
+      if (otherSource.length > 0) {
+        userApiLog.info('[在线播放] 搜索到的音源列表:')
+        otherSource.forEach((item, index) => {
+          userApiLog.info(`[在线播放]   ${index + 1}. ${item.source} - "${item.name}" - "${item.singer}"`)
+        })
+        return getOnlineOtherSourceMusicUrl({
+          musicInfos: [...otherSource],
+          onToggleSource,
+          quality,
+          isRefresh,
+          retryedSource: [musicInfo.source],
+        })
+      }
+      userApiLog.error('[在线播放] ========== 获取失败 ==========')
+      userApiLog.error('[在线播放] 未找到其他可用音源')
+      throw err
+    })
+  }
+
+  if (forceToggle) {
+    userApiLog.info('[在线播放] 强制换源标记命中：跳过当前音源，直接换平台')
+    return toggleToOtherSource(new Error('force toggle'))
+  }
+
   return tryGetMusicUrlWithFallback(fallbackQualities)
     .then(({ url, type }) => {
       return { musicInfo, url, quality: type, isFromCache: false }
     })
-    .catch(async(err: any) => {
-      if (!allowToggleSource) {
-        throw err
-      }
-
-      if (err.message == requestMsg.tooManyRequests) {
-        throw err
-      }
-
-      userApiLog.info('[在线播放] 尝试切换到其他音源...')
-      onToggleSource()
-
-      return getOtherSource(musicInfo).then(async(_otherSource) => {
-        // 按用户设置的「参与音源顺序 / 平台优先级」重排候选（上游顺序不可控）
-        const otherSource = sortOtherSourceByStrategy(_otherSource)
-        userApiLog.info(`[在线播放] 搜索到 ${otherSource.length} 个其他音源（已按策略排序）`)
-        if (otherSource.length > 0) {
-          userApiLog.info('[在线播放] 搜索到的音源列表:')
-          otherSource.forEach((item, index) => {
-            userApiLog.info(`[在线播放]   ${index + 1}. ${item.source} - "${item.name}" - "${item.singer}"`)
-          })
-          return getOnlineOtherSourceMusicUrl({
-            musicInfos: [...otherSource],
-            onToggleSource,
-            quality,
-            isRefresh,
-            retryedSource: [musicInfo.source],
-          })
-        }
-        userApiLog.error('[在线播放] ========== 获取失败 ==========')
-        userApiLog.error('[在线播放] 未找到其他可用音源')
-        throw err
-      })
-    })
+    .catch(toggleToOtherSource)
 }
 
 export const getOnlineOtherSourcePicUrl = async({

@@ -39,17 +39,21 @@ export const PLAY_STRATEGY_OPTIONS: Array<{ id: PlayStrategy, nameKey: string }>
  *
  * 表里步骤的先后就是执行顺序；缺省补全，`playNext` 始终保留在末尾兜底。
  */
-export type FailoverStep = 'switchSource' | 'switchPlatform' | 'lowerQuality' | 'playNext'
+export type FailoverStep = 'lowerQuality' | 'refreshUrl' | 'switchSource' | 'switchPlatform' | 'playNext'
 
-export const FAILOVER_STEP_IDS: FailoverStep[] = ['switchSource', 'switchPlatform', 'lowerQuality', 'playNext']
+export const FAILOVER_STEP_IDS: FailoverStep[] = ['lowerQuality', 'refreshUrl', 'switchSource', 'switchPlatform', 'playNext']
 
 /**
- * 默认链：先按「参与音源」换源 → 再按「平台优先级」换平台 → 降音质 → 下一首。
+ * 默认链：完全对齐上游（1970905901/LX-Y-Music-IOS 的 controller）的失败阶梯 ——
+ *   ① 音质逐级降级重试（`getNextTryQuality`）
+ *   ② 同一首歌刷新 URL 重试（上游 retryNum < 2，这里作为一步）
+ *   ③ 换到别的平台（用户在本项目里额外要的能力，参与音源 / 平台优先级两张表）
+ *   ④ 放弃这一首 → 下一首 + 列表画灰
  *
- * 2026-11-09 用户要求把原来的「自动切换音源 / 切换平台」二选一**并入**这条顺序里，
- * 于是它们成了两个可以各自上下移动的步骤（顺序不同，候选平台的排序依据就不同）。
+ * 上游把 ①②③ 写死在 controller 里；这里拆成有序步骤，顺序可由用户调整，
+ * 但每一步的**动作语义与上游一致**（这是「原版能奏效、我们的不动」的关键差别）。
  */
-export const DEFAULT_FAILOVER_CHAIN: FailoverStep[] = ['switchSource', 'switchPlatform', 'lowerQuality', 'playNext']
+export const DEFAULT_FAILOVER_CHAIN: FailoverStep[] = ['lowerQuality', 'refreshUrl', 'switchSource', 'switchPlatform', 'playNext']
 
 /** 「换源」这一步用哪张顺序表排候选 */
 export type ToggleOrderMode = 'source' | 'platform'
@@ -77,6 +81,12 @@ export const normalizeFailoverChain = (value: unknown): FailoverStep[] => {
   // 只强制补「下一首」：它是保底动作，缺了会让播放器停在错误态。
   // switchSource / lowerQuality 允许用户删掉（那就是明确不要这一步）。
   if (!result.includes('playNext')) result.push('playNext')
+  // 「刷新 URL」是上游失败阶梯的核心一步（retryNum < 2），老版本配置里没有这个步骤 id。
+  // 只在用户确实配了别的恢复动作时补 —— 纯「直接下一首」的配置保持原样，不擅自加动作。
+  if (result.some(step => step !== 'playNext') && !result.includes('refreshUrl')) {
+    const lowerIdx = result.indexOf('lowerQuality')
+    result.splice(lowerIdx >= 0 ? lowerIdx + 1 : 0, 0, 'refreshUrl')
+  }
   return result
 }
 

@@ -1,10 +1,11 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { View, AppState, Dimensions, Platform, PixelRatio } from 'react-native'
 import { screenkeepAwake, screenUnkeepAwake, getCutoutLeftPx } from '@/utils/nativeModules/utils'
 import StatusBar from '@/components/common/StatusBar'
 import MoreBtn from './MoreBtn'
 import Header from './components/Header'
 import PageContent from '@/components/common/PageContent'
+import PlayerPlaylist, { type PlayerPlaylistType } from '@/components/player/PlayerPlaylist.tsx'
 import commonState, { type InitState as CommonState } from '@/store/common/state'
 
 import Pic from './Pic'
@@ -48,6 +49,8 @@ export default memo(({ componentId }: { componentId: string }) => {
   const layout = useLandscapeLayout()
   const rawCutoutLeft = useCutoutLeft()
   const cutoutLeft = isLandscapeStretch ? 0 : rawCutoutLeft
+  // 播放队列面板：与竖屏同一个组件，横屏由「下一首」右侧的菜单键唤起
+  const playlistRef = useRef<PlayerPlaylistType>(null)
 
   useEffect(() => {
     screenkeepAwake()
@@ -69,8 +72,14 @@ export default memo(({ componentId }: { componentId: string }) => {
 
     global.state_event.on('componentIdsUpdated', handleComponentIdsChange)
 
+    // 必须用具名函数注册/移除：off 传新箭头函数无法匹配已注册监听，组件多次挂载后
+    // 点 ☰ 会弹出多个队列面板（竖屏同款坑）
+    const handleShowPlaylist = () => { playlistRef.current?.show() }
+    global.app_event.on('showPlaylist', handleShowPlaylist)
+
     return () => {
       global.state_event.off('componentIdsUpdated', handleComponentIdsChange)
+      global.app_event.off('showPlaylist', handleShowPlaylist)
       appstateListener.remove()
       screenUnkeepAwake()
     }
@@ -99,6 +108,7 @@ export default memo(({ componentId }: { componentId: string }) => {
       {/* 音质 / 换源面板：挂在本页根节点，铺满全屏（徽标点击 → 这里弹出） */}
       <PlayQualityPanel />
       <PlaySourcePanel />
+      <PlayerPlaylist ref={playlistRef} />
     </PageContent>
   )
 })

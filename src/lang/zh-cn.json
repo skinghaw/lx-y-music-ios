@@ -652,6 +652,8 @@
   "setting_play_failover_step_platform_desc": "按「平台优先级」顺序换到其他平台",
   "setting_play_failover_step_quality": "降低音质",
   "setting_play_failover_step_quality_desc": "当前档位放不出来时逐级降档重试",
+  "setting_play_failover_step_refresh": "刷新播放地址",
+  "setting_play_failover_step_refresh_desc": "同一个平台重新取一次链接（地址过期/签名失效时最有效，最多 2 次）",
   "setting_play_failover_step_next": "播放下一首",
   "setting_play_failover_step_next_desc": "放弃这一首并在歌单里画灰，跳下一首",
   "setting_play_failover_disabled": "未启用（点一下加回顺序里）：",

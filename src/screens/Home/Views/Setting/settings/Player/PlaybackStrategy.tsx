@@ -33,6 +33,7 @@ const STEP_LABEL_KEY: Record<FailoverStep, string> = {
   switchSource: 'setting_play_failover_step_source',
   switchPlatform: 'setting_play_failover_step_platform',
   lowerQuality: 'setting_play_failover_step_quality',
+  refreshUrl: 'setting_play_failover_step_refresh',
   playNext: 'setting_play_failover_step_next',
 }
 
@@ -40,6 +41,7 @@ const STEP_DESC_KEY: Record<FailoverStep, string> = {
   switchSource: 'setting_play_failover_step_source_desc',
   switchPlatform: 'setting_play_failover_step_platform_desc',
   lowerQuality: 'setting_play_failover_step_quality_desc',
+  refreshUrl: 'setting_play_failover_step_refresh_desc',
   playNext: 'setting_play_failover_step_next_desc',
 }
 

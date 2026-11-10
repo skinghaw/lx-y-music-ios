@@ -57,6 +57,28 @@ const TogglePlayBtn = ({ size }: { size: number }) => {
   )
 }
 
+/**
+ * 播放列表（队列）按钮 —— 与竖屏 ControlBtnNew 的第五个按钮一致，放在「下一首」右侧。
+ * 竖屏有这个入口、横屏没有，用户在横屏下点不到队列，只能退出横屏或回列表页。
+ */
+const PlaylistBtn = ({ size }: { size: number }) => {
+  const theme = useTheme()
+  const handleShowPlaylist = () => {
+    global.app_event.emit('showPlaylist')
+  }
+  return (
+    <TouchableOpacity
+      style={{ ...styles.cotrolBtn, width: size, height: size }}
+      activeOpacity={0.5}
+      onPress={handleShowPlaylist}
+      accessibilityRole="button"
+      accessibilityLabel={global.i18n.t('list_name_play')}
+    >
+      <Icon name="menu" color={theme['c-button-font']} rawSize={size * 0.75} />
+    </TouchableOpacity>
+  )
+}
+
 const MIN_SIZE = BTN_WIDTH * 1.5
 // 徽标列与「上一首」按钮左边缘之间的水平间隔（pt）
 const BADGE_GAP = 20
@@ -67,13 +89,19 @@ export default () => {
   // 「大屏」判定用宽 + 高两个维度：iPhone 横屏（如 932×430）虽然宽度够，
   // 但竖向空间不足以在按钮左侧再塞一列徽标，仍留在标题行。
   const isWideScreen = winWidth >= 700 && winHeight >= 600
-  // 适当缩小按钮：高度占容器的 80%，宽度限制收紧到 38%
+  // 适当缩小按钮：高度占容器的 80%，宽度限制收紧到 34%
+  // （0.38 是按「上一首/播放/下一首」三个按钮算的；加上队列键后按钮组宽度从 4size
+  //   涨到约 5.2size，系数不收会让四键在 iPhone 横屏下挤出容器、把徽标顶到组内）
   const size = Math.max(
-    Math.min(height * 0.8, (width - marginLeft) * 0.52 * 0.38) * global.lx.fontSize,
+    Math.min(height * 0.8, (width - marginLeft) * 0.52 * 0.34) * global.lx.fontSize,
     MIN_SIZE,
   )
   const gap = size * 0.5
-  const groupWidth = size * 3 + gap * 2
+  // 队列按钮按竖屏比例（sideBtn = mainBtn * 0.6）略小一号，避免四个等大按钮把
+  // 「上一首/播放/下一首」挤瘦；groupWidth 必须按 4 个元素重算，
+  // 否则 iPad 横屏的徽标绝对定位会落进按钮组、压住队列键。
+  const menuSize = Math.round(size * 0.72)
+  const groupWidth = size * 3 + menuSize + gap * 3
   // iPad 横屏：平台 / 音质徽标放到三个按钮**左侧**、竖向并列居中，且不参与布局
   // （绝对定位，onLayout 量到的 width/height 不变 → 按钮位置和大小一点不动）。
   //
@@ -104,6 +132,7 @@ export default () => {
       <PrevBtn size={size} />
       <TogglePlayBtn size={size} />
       <NextBtn size={size} />
+      <PlaylistBtn size={menuSize} />
     </View>
   )
 }

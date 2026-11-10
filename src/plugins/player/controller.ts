@@ -15,7 +15,8 @@ import { getTargetPlayQuality } from '@/core/player/qualityOverride'
 import { markUnplayable, clearUnplayable } from '@/core/player/unplayable'
 import { isUserPaused } from '@/core/player/playIntent'
 import { setToggleOrderMode } from '@/core/music/toggleOrder'
-import { normalizeFailoverChain } from '@/config/playStrategy'
+import { normalizeFailoverChain, type FailoverStep } from '@/config/playStrategy'
+import { clearForceToggle, markForceToggle } from '@/core/music/toggleRequest'
 import { getPositionStamped, elapsedSnapshotFields, isEmpty, setStop } from './utils'
 import { getNativeFlacTrackId, setNativeFlacRate, setNativeFlacVolume } from './nativeFlac'
 import { initUnifiedPlayerEngine, onUnifiedPlayerEvent } from './engine'
@@ -43,8 +44,20 @@ export const initUnifiedPlayerController = () => {
   initUnifiedPlayerEngine()
 
   let delayNextTimeout: number | null = null
-  // 失败链游标：0 = 还没做过任何恢复动作。切歌/成功出声时归零。
-  let chainIndex = 0
+  /**
+   * 这首歌已经做过的恢复动作计数（按 **歌 id** 归属）。
+   *
+   * 旧实现用单一游标 `chainIndex`：只要收到一次 `playing` 或一次 `trackChanged`
+   * 就归零 —— 而引擎在「缓冲卡住」时的状态机是 buffering → playing(极短) →
+   * buffering ……，每次 playing 都把游标打回 0，于是永远只走第一步，
+   * 用户看到的就是「一直缓冲、策略一步都没生效、更别说跳下一首」。
+   *
+   * 改成按步骤计次：每首歌每步只做有限次（见 STEP_LIMITS），
+   * 只有「真的稳定出声」才清空预算。
+   */
+  const stepCounts = new Map<FailoverStep, number>()
+  // 当前计次归属的歌（切歌才清空）
+  let recoveryTrackId = ''
   // 本轮步骤是否已「因为取链还在跑」延长过一次（避免把正在换源的请求打断）
   let stepExtended = false
   /**
@@ -64,6 +77,28 @@ export const initUnifiedPlayerController = () => {
   // 单一计时器：起播与取链共用（取链阶段额外多给一点余量）
   let guardTimeout: number | null = null
   let guardPhase: 'fetch' | 'start' = 'start'
+  // 当前这一步的专属等待时长（null = 用 player.failoverStepTimeout）。
+  // 换平台要「搜别的平台（12s 超时）+ 取链（20s 超时）」，用默认 8s 会在换源跑一半时
+  // 被下一个 tick 打断 —— 用户看到的就是「换了但没换成功」。
+  let stepWaitMs: number | null = null
+  // 「出声确认」计时：playing 之后 N 秒内没有再进 loading/buffering 才算真的播起来了
+  let settleTimeout: number | null = null
+  const SETTLE_CONFIRM_MS = 3000
+
+  // 每一步最多做几次：对齐上游的失败阶梯上限（音质逐级降 / 刷新两次 / 换源一次）
+  const STEP_LIMITS: Record<FailoverStep, number> = {
+    lowerQuality: 3,
+    refreshUrl: 2,
+    switchSource: 1,
+    switchPlatform: 1,
+    playNext: 1,
+  }
+
+  const clearSettleTimeout = () => {
+    if (settleTimeout == null) return
+    BackgroundTimer.clearTimeout(settleTimeout)
+    settleTimeout = null
+  }
 
 
   // 每一步恢复动作的等待时长（默认 10s）。取链本身另有 playUrlTimeout 硬上界
@@ -103,11 +138,14 @@ export const initUnifiedPlayerController = () => {
   const armGuard = () => {
     if (guardTimeout != null) return
     if (!awaitingSound) return
-    if (!settingState.setting['player.autoSkipOnError']) return
+    // ⚠️ 这里**不检查** player.autoSkipOnError：
+    // 那个开关的语义是「失败后要不要自动跳到下一首」，不是「要不要尝试恢复播放」。
+    // 旧实现把它当成总开关，用户一关就整条失败链（降音质 / 刷新 / 换平台）全部停摆，
+    // 只剩「卡在缓冲中」。现在只有最后的 playNext 动作受它控制。
     const sec = Number(settingState.setting['player.playUrlTimeout'])
     const fetchMs = (Number.isFinite(sec) && sec > 0 ? sec : 20) * 1000 + 5000
-    const waitMs = guardPhase === 'fetch' ? fetchMs : getStepTimeoutMs()
-    console.log(`###LXPlayerGuard### 看门狗启动（${guardPhase}，${waitMs}ms，链游标=${chainIndex}）`)
+    const waitMs = guardPhase === 'fetch' ? fetchMs : (stepWaitMs ?? getStepTimeoutMs())
+    console.log(`###LXPlayerGuard### 看门狗启动（${guardPhase}，${waitMs}ms，已做步骤=${[...stepCounts.entries()].map(([k, v]) => `${k}x${v}`).join(',') || '无'}）`)
     guardTimeout = BackgroundTimer.setTimeout(() => {
       guardTimeout = null
       handleGuardTick(waitMs)
@@ -119,10 +157,6 @@ export const initUnifiedPlayerController = () => {
    * @param phase fetch = 还在取播放地址；start = 地址已交给引擎，等它真的出声
    */
   const beginAwaitingSound = (phase: 'fetch' | 'start') => {
-    if (!settingState.setting['player.autoSkipOnError']) {
-      console.log('###LXPlayerGuard### 自动跳歌已关闭，不启动失败兜底看门狗')
-      return
-    }
     if (isUserPaused()) {
       console.log('###LXPlayerGuard### 用户主动暂停，不启动失败兜底看门狗')
       return
@@ -143,6 +177,14 @@ export const initUnifiedPlayerController = () => {
     }
     guardPhase = phase
     armGuard()
+  }
+
+  /** 换歌就把「已做步骤」预算清空（同 id 的重载不清，否则会无限从头再来） */
+  const ensureRecoveryScope = (musicId: string) => {
+    if (recoveryTrackId === musicId) return
+    recoveryTrackId = musicId
+    stepCounts.clear()
+    stepExtended = false
   }
 
   const handleGuardTick = (waitMs: number) => {
@@ -168,8 +210,9 @@ export const initUnifiedPlayerController = () => {
       stopAwaitingSound()
       return
     }
+    ensureRecoveryScope(info.id)
     // 换源 / 降音质刚刚下发、正在搜别的平台时给它跑完的机会：只延长一次，
-    // 否则 10s 一到就把一次本来能成功的换源掐断，用户会感觉「换源根本没用」。
+    // 否则 8s 一到就把一次本来能成功的换源掐断，用户会感觉「换源根本没用」。
     if (!stepExtended && isGettingUrlIdGateActive()) {
       stepExtended = true
       console.log('###LXPlayerGuard### 取链仍在进行，本步延长一轮')
@@ -177,7 +220,7 @@ export const initUnifiedPlayerController = () => {
       return
     }
     stepExtended = false
-    console.log(`###LXPlayerGuard### ${waitMs}ms 未出声，推进失败链（游标=${chainIndex}）`)
+    console.log(`###LXPlayerGuard### ${waitMs}ms 未出声，推进失败链`)
     guardPhase = 'start'
     if (runFailoverStep()) {
       armGuard()
@@ -202,30 +245,25 @@ export const initUnifiedPlayerController = () => {
   const runFailoverStep = (): boolean => {
     const info = playerState.playMusicInfo.musicInfo
     if (!info) return false
+    ensureRecoveryScope(info.id)
     // 每进入新的一步，重新获得一次「因取链进行中而延长」的机会
     stepExtended = false
     const chain = getFailoverChain()
 
-    while (chainIndex < chain.length) {
-      const step = chain[chainIndex++]
+    for (const step of chain) {
+      if ((stepCounts.get(step) ?? 0) >= STEP_LIMITS[step]) continue
+
       switch (step) {
         case 'playNext':
           // 用户把「下一首」排在了某个位置：到这里就结束恢复尝试
           return false
-        case 'switchSource':
-        case 'switchPlatform': {
-          const isPlatform = step === 'switchPlatform'
-          // 候选平台按哪张顺序表排，由「走到的是哪一步」决定
-          setToggleOrderMode(isPlatform ? 'platform' : 'source')
-          console.log(`###LXPlayerGuard### 失败链步骤 ${step}（游标=${chainIndex}）`)
-          setStatusText(global.i18n.t(isPlatform ? 'toggle_platform_try' : 'toggle_source_try'))
-          // force：闸门可能正压着这首歌（之前那次取链没 settle），不 force 会被挡掉
-          setMusicUrl(info, true, undefined, true)
-          return true
-        }
+
         case 'lowerQuality': {
-          // 本地文件没有「音质档位」概念，跳过这一步继续看后面
-          if (!('source' in info) || info.source == 'local') break
+          // 本地文件没有「音质档位」概念：把这步判为耗尽，继续看后面
+          if (!('source' in info) || info.source == 'local') {
+            stepCounts.set(step, STEP_LIMITS[step])
+            continue
+          }
           const onlineInfo = info
           const urlSourceInfo = (onlineInfo.meta.toggleMusicInfo ?? onlineInfo)
           const lastQuality = getLastTryQuality(urlSourceInfo.id) ?? getLastTryQuality(onlineInfo.id)
@@ -234,16 +272,56 @@ export const initUnifiedPlayerController = () => {
             urlSourceInfo,
             lastQuality,
           )
-          if (!nextQuality) break
-          console.log(`###LXPlayerGuard### 失败链步骤 lowerQuality → ${nextQuality}（游标=${chainIndex}）`)
+          if (!nextQuality) {
+            // 已经降到最低档还不行 → 这一步没得做了
+            stepCounts.set(step, STEP_LIMITS[step])
+            continue
+          }
+          stepCounts.set(step, (stepCounts.get(step) ?? 0) + 1)
+          console.log(`###LXPlayerGuard### 失败链步骤 lowerQuality → ${nextQuality}`)
           if (lastQuality) {
             void removeMusicUrl(urlSourceInfo, lastQuality).catch(() => {})
             if (urlSourceInfo !== onlineInfo) {
               void removeMusicUrl(onlineInfo as LX.Music.MusicInfo, lastQuality).catch(() => {})
             }
           }
+          // 降音质是「同一个源换档位」，不能带着上一轮的强制换源标记
+          stepWaitMs = null
+          clearForceToggle()
           setMusicUrl(onlineInfo, true, nextQuality)
           setStatusText(global.i18n.t('player__refresh_url'))
+          return true
+        }
+
+        case 'refreshUrl': {
+          // 上游失败阶梯的第 ② 步：同一个源、同一个档位，重新取一次地址。
+          // 很多平台是「地址过期 / 签名失效」而不是「没有资源」，刷新就能救回来。
+          stepCounts.set(step, (stepCounts.get(step) ?? 0) + 1)
+          console.log(`###LXPlayerGuard### 失败链步骤 refreshUrl（第 ${stepCounts.get(step)} 次）`)
+          stepWaitMs = null
+          clearForceToggle()
+          setMusicUrl(info, true, undefined, true)
+          setStatusText(global.i18n.t('player__refresh_url'))
+          return true
+        }
+
+        case 'switchSource':
+        case 'switchPlatform': {
+          stepCounts.set(step, (stepCounts.get(step) ?? 0) + 1)
+          const isPlatform = step === 'switchPlatform'
+          // 候选平台按哪张顺序表排，由「走到的是哪一步」决定
+          setToggleOrderMode(isPlatform ? 'platform' : 'source')
+          console.log(`###LXPlayerGuard### 失败链步骤 ${step}`)
+          setStatusText(global.i18n.t(isPlatform ? 'toggle_platform_try' : 'toggle_source_try'))
+          // ⚠️ 必须先打「强制换源」标记：
+          // 不打标记时 setMusicUrl 会先试 meta.toggleMusicInfo 且 allowToggleSource=false，
+          // 于是又拿回同一个放不出声的地址 —— 这一步等于空转，正是用户反馈的
+          // 「该平台没音质就卡缓冲、换平台根本不发生」。
+          markForceToggle(info.id)
+          // 换平台要搜全部候选平台 + 取链，给足 30s，别让下一个 tick 打断
+          stepWaitMs = 30000
+          // force：闸门可能正压着这首歌（之前那次取链没 settle），不 force 会被挡掉
+          setMusicUrl(info, true, undefined, true)
           return true
         }
       }
@@ -263,12 +341,15 @@ export const initUnifiedPlayerController = () => {
     if (isUserPaused()) return
     const info = playerState.playMusicInfo.musicInfo
     if (!info) return
+    ensureRecoveryScope(info.id)
     // 地址到手：从「取链阶段」切到「起播阶段」，重新计时（取链那一段的余量不再需要）
     awaitingSound = true
     awaitingTrackId = info.id
     guardPhase = 'start'
+    // 地址到手 = 恢复动作已结束，回到默认的一步等待时长
+    stepWaitMs = null
+    clearSettleTimeout()
     clearGuard()
-    if (!settingState.setting['player.autoSkipOnError']) return
     armGuard()
   }
 
@@ -280,11 +361,9 @@ export const initUnifiedPlayerController = () => {
     if (global.lx.isPlayedStop) return
     const info = playerState.playMusicInfo.musicInfo
     if (!info) return
-    // 新的一次取链：链游标归零（换歌 / 重试都要重新走完整条链）
-    if (awaitingTrackId !== info.id) {
-      chainIndex = 0
-      stepExtended = false
-    }
+    // 换歌才重置预算；同一首歌的恢复动作（降音质 / 刷新 / 换源）都会走
+    // setMusicUrl → 这里，如果每来一次就清零，失败链永远走不到第二格。
+    ensureRecoveryScope(info.id)
     beginAwaitingSound('fetch')
   }
 
@@ -303,6 +382,9 @@ export const initUnifiedPlayerController = () => {
    *   ② 连续失败达到设置上限（没网时避免把整张歌单跳空，见 autoSkipGuard）。
    */
   const failoverToNext = (reason: string = 'error') => {
+    // 已经在等「跳下一首」：引擎会连发 error / buffering / idle，
+    // 不挡会重复标记、重复计数，甚至一次失败连跳两三首
+    if (delayNextTimeout != null) return
     setStatusText(global.i18n.t('player__error'))
     // 在歌单里留下痕迹：这首歌所有平台/音质都失败了，列表把它画灰
     markUnplayable(playerState.playMusicInfo.musicInfo?.id)
@@ -322,14 +404,20 @@ export const initUnifiedPlayerController = () => {
         return
       }
       console.log('###LXPlayerGuard### 兜底跳下一首')
+      // 新一轮：预算清空（单曲循环时下一首还是同一 id，不清会直接跳到终态）
+      stepCounts.clear()
+      stepExtended = false
       void playNext(true)
     }, 1200)
   }
 
   const resetRecoveryState = () => {
-    chainIndex = 0
+    stepCounts.clear()
+    recoveryTrackId = playerState.playMusicInfo.musicInfo?.id ?? ''
     stepExtended = false
+    stepWaitMs = null
     clearDelayNextTimeout()
+    clearSettleTimeout()
     stopAwaitingSound()
   }
 
@@ -337,10 +425,11 @@ export const initUnifiedPlayerController = () => {
     if (!playerState.musicInfo.id) return
     if (global.lx.isPlayedStop) return
     if (!isEmpty()) void setStop()
+    clearSettleTimeout()
 
     // 引擎直接报错 → 立刻推进失败链（不必等看门狗到期）。
-    // 链的顺序由「设置 → 播放设置 → 播放失败时处理策略」决定，默认为
-    // 换源 → 换平台 → 降音质 → 下一首；用户可自行上移/下移/删掉某一步。
+    // 链的顺序由「设置 → 播放设置 → 播放失败时处理策略」决定，
+    // 默认为 降音质 → 刷新 URL → 换源 → 换平台 → 下一首（与上游阶梯一致）。
     if (runFailoverStep()) {
       guardPhase = 'start'
       armGuard()
@@ -368,22 +457,35 @@ export const initUnifiedPlayerController = () => {
       case 'state':
         switch (event.state) {
           case 'loading':
+            // 重新进入加载态：上一轮的「出声确认」作废（说明那次 playing 是假的）
+            clearSettleTimeout()
             // 只『确保表在跑』，不重开计时（重开 = 永远不到期）
             if (!global.lx.isPlayedStop && playerState.musicInfo.id) ensureAwaitingSound('start')
             global.app_event.playerLoadstart()
             setStatusText(global.i18n.t('player__loading'))
             break
           case 'buffering':
+            clearSettleTimeout()
             if (!global.lx.isPlayedStop && playerState.musicInfo.id) ensureAwaitingSound('start')
             global.app_event.pause()
             global.app_event.playerWaiting()
             setStatusText(global.i18n.t('player__buffering'))
             break
           case 'playing':
-            // 真的出声了：关掉失败兜底看门狗，并把链游标归零
+            // 真的出声了：关掉失败兜底看门狗
             stopAwaitingSound()
-            chainIndex = 0
-            stepExtended = false
+            // 出声 ≠ 稳定播放：引擎可能 buffering → playing（极短）→ buffering 反复。
+            // 只有连续 SETTLE_CONFIRM_MS 没有再进 loading/buffering 才清空失败链预算，
+            // 否则一次瞬时 playing 就把预算清零，链路永远从第一步重来（用户实测的
+            // 「一直缓冲、一步都没走到下一首」根因之一）。
+            clearSettleTimeout()
+            settleTimeout = BackgroundTimer.setTimeout(() => {
+              settleTimeout = null
+              if (awaitingSound) return
+              stepCounts.clear()
+              stepExtended = false
+              console.log('###LXPlayerGuard### 出声已稳定，重置失败链预算')
+            }, SETTLE_CONFIRM_MS)
             // 真的出声了：把这首歌的「无法播放」标记清掉（之前失败过，这次换源/降级成功了），
             // 否则列表会一直把它画成灰色。
             clearUnplayable(playerState.musicInfo.id)
@@ -430,10 +532,15 @@ export const initUnifiedPlayerController = () => {
         global.app_event.playerError()
         handleControllerError()
         break
-      case 'trackChanged':
+      case 'trackChanged': {
         global.lx.playerTrackId = event.trackId
-        // 切歌（含兜底跳歌）重新开始一轮看门狗预算
-        resetRecoveryState()
+        // ⚠️ 不能无条件 reset：每次「恢复动作」都会 setResource → 引擎发 trackChanged，
+        // 无条件清预算会让失败链永远停在第一步（旧实现的游标就是这样被打回 0 的）。
+        // 只有**歌真的换了**才开新一轮预算。
+        const curId = playerState.playMusicInfo.musicInfo?.id
+        if (curId && curId !== recoveryTrackId) {
+          resetRecoveryState()
+        }
         // 新歌进入引擎：重新开表。取链/资源设置那两个回调通常已经开过表，
         // 但 trackChanged 可能晚于它们到达，而 reset 刚刚把表关掉了 —— 不补这一下，
         // 新歌卡缓冲时又回到「没人管」的状态。
@@ -453,6 +560,7 @@ export const initUnifiedPlayerController = () => {
           clearDelayNextTimeout()
         }
         break
+      }
       case 'ended':
         stopPreload()
         global.lx.playerTrackId = ''
@@ -461,6 +569,7 @@ export const initUnifiedPlayerController = () => {
         global.app_event.playerEnded()
         global.app_event.playerEmptied()
         clearDelayNextTimeout()
+        clearSettleTimeout()
         stopAwaitingSound()
         break
     }

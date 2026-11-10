@@ -28,6 +28,7 @@ import { checkIgnoringBatteryOptimization, checkNotificationPermission, debounce
 import { LIST_IDS } from '@/config/constant'
 import { getFailoverOrderMode, isFailoverSwitchEnabled, normalizeFailoverChain } from '@/config/playStrategy'
 import { setToggleOrderMode } from '@/core/music/toggleOrder'
+import { clearForceToggle, isForceToggle } from '@/core/music/toggleRequest'
 import { writeBackToggleSource } from '@/core/music/toggleWriteBack'
 import { addListMusics, removeListMusics } from '@/core/list'
 import { addDislikeInfo } from '@/core/dislikeList'
@@ -224,10 +225,18 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   const allowToggleSource = isFailoverSwitchEnabled(failoverChain)
   // 取链层的换源不受「失败链游标」控制，用链里第一个换源步骤的模式作为默认排序依据
   setToggleOrderMode(getFailoverOrderMode(failoverChain))
-  let toggleMusicInfo = ('progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo).meta.toggleMusicInfo
   // 本次取链实际换到的源（由 onToggleSource 回调给出）。取链成功后会写回歌单，
   // 下次播放就不必再从失败的平台重来一遍。
   let toggledTarget: LX.Music.MusicInfoOnline | null = null
+
+  // 强制换源：兜底链要求「换平台」时，不能再用已记录的 toggleMusicInfo
+  // （那条路 allowToggleSource=false，会拿回同一个放不出声的地址）。
+  // 见 core/music/toggleRequest.ts 的说明。
+  const forceToggle = isForceToggle(musicInfo.id)
+  const toggleMusicInfo = forceToggle
+    ? null
+    : ('progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo).meta.toggleMusicInfo
+  const effectiveRefresh = isRefresh || forceToggle
 
   // 单曲音质覆盖（播放页点音质徽标切换）优先于全局设置：否则下一次刷新 URL
   // （看门狗重取 / 换源 / 降级重试）会被全局值覆盖回去，用户刚选的音质白选。
@@ -236,13 +245,13 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
 
   const requestUrl = (toggleMusicInfo ? getMusicUrlInfo({
     musicInfo: toggleMusicInfo,
-    isRefresh,
+    isRefresh: effectiveRefresh,
     quality: effectiveQuality,
     allowToggleSource: false,
   }) : Promise.reject(new Error('not found'))).catch(async() => {
     return getMusicUrlInfo({
       musicInfo,
-      isRefresh,
+      isRefresh: effectiveRefresh,
       quality: effectiveQuality,
       allowToggleSource,
       onToggleSource(_mInfo) {
@@ -276,7 +285,10 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
     throw err
   })
 
-  return withPlayUrlDeadline(requestUrl, musicInfo)
+  return withPlayUrlDeadline(requestUrl, musicInfo).finally(() => {
+    // 一次性标记：本次取链结束后无论成败都清掉，避免误伤下一次正常取链
+    if (forceToggle) clearForceToggle()
+  })
 }
 
 // 启动恢复的一次性 seek 时间：handleRestorePlay 写入、setMusicUrl 消费后即清。
