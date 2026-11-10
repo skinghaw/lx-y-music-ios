@@ -58,6 +58,10 @@ export const initUnifiedPlayerController = () => {
   const stepCounts = new Map<FailoverStep, number>()
   // 当前计次归属的歌（切歌才清空）
   let recoveryTrackId = ''
+  // 这首歌开始恢复的时刻：一首歌的恢复总时长有上界，避免极端情况下
+  // 「降音质 3 次 + 刷新 2 次 + 换源 2 次」各等几十秒，用户只看到一直在转
+  let recoveryStartedAt = 0
+  const RECOVERY_MAX_MS = 120000
   // 本轮步骤是否已「因为取链还在跑」延长过一次（避免把正在换源的请求打断）
   let stepExtended = false
   /**
@@ -183,6 +187,7 @@ export const initUnifiedPlayerController = () => {
   const ensureRecoveryScope = (musicId: string) => {
     if (recoveryTrackId === musicId) return
     recoveryTrackId = musicId
+    recoveryStartedAt = Date.now()
     stepCounts.clear()
     stepExtended = false
   }
@@ -246,6 +251,12 @@ export const initUnifiedPlayerController = () => {
     const info = playerState.playMusicInfo.musicInfo
     if (!info) return false
     ensureRecoveryScope(info.id)
+    // 整首歌的恢复总时长为有上界：走不完也要给用户一个明确结果（画灰 + 下一首），
+    // 不能让它无限在「缓冲 → 换源 → 缓冲」之间循环
+    if (recoveryStartedAt > 0 && Date.now() - recoveryStartedAt > RECOVERY_MAX_MS) {
+      console.log('###LXPlayerGuard### 恢复总时长超限，直接兜底')
+      return false
+    }
     // 每进入新的一步，重新获得一次「因取链进行中而延长」的机会
     stepExtended = false
     const chain = getFailoverChain()
@@ -437,6 +448,32 @@ export const initUnifiedPlayerController = () => {
     }
     stopAwaitingSound()
     failoverToNext('strategy-exhausted')
+  }
+
+  /**
+   * 取链失败（core/player/player.ts 的 setMusicUrl catch 回调）。
+   *
+   * 以前 player 层拿到 catch 就直接 `addDelayNextTimeout()` 跳下一首 ——
+   * 等于「取链失败 → 立刻跳歌」，用户在设置里排的「刷新播放地址 / 换平台」
+   * 永远不会被执行。现在统一走这条链。
+   */
+  ;(global.lx as any).onPlayerLoadFailed = (musicId: string) => {
+    const info = playerState.playMusicInfo.musicInfo
+    if (!info || info.id !== musicId) return
+    if (global.lx.isPlayedStop) return
+    if (isUserPaused()) return
+    if (!playerState.musicInfo.id) return
+    if (!isEmpty()) void setStop()
+    clearSettleTimeout()
+    ensureRecoveryScope(info.id)
+    console.log('###LXPlayerGuard### 取链失败，交给失败链')
+    if (runFailoverStep()) {
+      guardPhase = 'start'
+      armGuard()
+      return
+    }
+    stopAwaitingSound()
+    failoverToNext('fetch-failed')
   }
   onUnifiedPlayerEvent(async(event) => {
     // 换源闸门：换源期间丢弃旧引擎事件（避免把上一首的收尾事件当成新歌的），但闸门

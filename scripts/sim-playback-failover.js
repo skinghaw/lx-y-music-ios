@@ -109,7 +109,7 @@ const invariants = (files) => {
   if (!files.player.includes('withPlayUrlDeadline')) {
     reasons.push('player.ts 缺少 withPlayUrlDeadline：取链无总上界，个别歌会一直卡在「缓冲中」')
   }
-  if (!/return withPlayUrlDeadline\(requestUrl, musicInfo\)/.test(files.player)) {
+  if (!/return withPlayUrlDeadline\(requestUrl, musicInfo(?:, [^)]+)?\)/.test(files.player)) {
     reasons.push('getMusicPlayUrl 没有把整条取链链交给 withPlayUrlDeadline')
   }
   if (!files.player.includes("'player.playUrlTimeout'")) {
@@ -222,7 +222,7 @@ const counterExamples = () => {
 
   // C3：取链去掉总上界
   check('C3 取链无上界', clone({
-    player: realFiles.player.replace('return withPlayUrlDeadline(requestUrl, musicInfo)', 'return requestUrl'),
+    player: realFiles.player.replace(/return withPlayUrlDeadline\(requestUrl, musicInfo(?:, [^)]+)?\)/, 'return requestUrl'),
   }), '取链可无限挂起')
 
   // C4：终态停在错误上（不跳歌）

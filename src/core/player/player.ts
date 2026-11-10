@@ -36,7 +36,7 @@ import { getUnifiedPlaybackState } from '@/plugins/player/engine'
 import { markTimeoutExitInteraction } from './timeoutExit'
 import { filterList } from './utils'
 import { getQualityOverride, setQualityOverride } from './qualityOverride'
-import { notePlayFailure, resetPlayFailureGuard, shouldStopAutoSkip } from './autoSkipGuard'
+import { resetPlayFailureGuard } from './autoSkipGuard'
 import { markUserPaused } from './playIntent'
 import { learnPlayedQuality } from './qualityLearn'
 import playerActions from '@/store/player/action'
@@ -69,7 +69,8 @@ const createDelayNextTimeout = (delay: number) => {
 }
 // 取链彻底失败后的兜底跳歌延时。旧值 5000 太长（用户要的是「播不了赶紧下一首」），
 // 但也不能为 0：留一点时间让状态条刷新、避免连续失败的歌一瞬间连跳。
-const { addDelayNextTimeout, clearDelayNextTimeout } = createDelayNextTimeout(1500)
+// 取链失败不再直接跳歌（交给 controller 的失败链），只保留清理入口
+const { clearDelayNextTimeout } = createDelayNextTimeout(1500)
 const { addDelayNextTimeout: addLoadTimeout, clearDelayNextTimeout: clearLoadTimeout } = createDelayNextTimeout(100000)
 
 const createGettingUrlId = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
@@ -162,8 +163,8 @@ const getPlayUrlTimeoutMs = () => {
   return Math.max(PLAY_URL_TIMEOUT_MIN_SEC, safeSec) * 1000
 }
 
-const withPlayUrlDeadline = async<T>(promise: Promise<T>, musicInfo: LX.Music.MusicInfo | LX.Download.ListItem): Promise<T> => {
-  const timeoutMs = getPlayUrlTimeoutMs()
+const withPlayUrlDeadline = async<T>(promise: Promise<T>, musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, overrideMs?: number): Promise<T> => {
+  const timeoutMs = overrideMs ?? getPlayUrlTimeoutMs()
   return new Promise<T>((resolve, reject) => {
     let settled = false
     const timer = setTimeout(() => {
@@ -285,7 +286,9 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
     throw err
   })
 
-  return withPlayUrlDeadline(requestUrl, musicInfo).finally(() => {
+  // 换源给更长的硬上界：要在别的平台里搜索（12s 上界）+ 逐个平台取链，
+  // 用 20s 会把一次本来能成功的换源掐断（上游这个位置是 100s 的 loadTimeout）。
+  return withPlayUrlDeadline(requestUrl, musicInfo, forceToggle ? 45000 : undefined).finally(() => {
     // 一次性标记：本次取链结束后无论成败都清掉，避免误伤下一次正常取链
     if (forceToggle) clearForceToggle()
   })
@@ -381,14 +384,14 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   }).catch((err: any) => {
     setStatusText(err.message as string)
     global.app_event.error()
-    // 走到这里说明「音质降级 + 换源」都已在取链层试过（见 core/music/utils.ts 的
-    // fallback 链与 getOtherSource），剩下的唯一动作就是兜底跳下一首 —— 不能停播。
-    notePlayFailure()
-    if (shouldStopAutoSkip()) {
-      console.log('###LXPlayerGuard### 连续取链失败达到上限，停止自动跳歌')
-      return
-    }
-    if (settingState.setting['player.autoSkipOnError']) addDelayNextTimeout()
+    // ⚠️ 不要在这里直接 addDelayNextTimeout 跳歌：
+    // 那等于「取链失败 → 立刻下一首」，用户在上面的失败处理顺序里排的
+    // 「刷新播放地址 / 换平台」永远不会被执行（旧实现就是这样）。
+    // 交给 controller 的策略链统一处理；延后一拍是因为本函数的 finally 还要清闸门，
+    // 同步通知会让下一次 setMusicUrl 刚设好的闸门被这里的 finally 清掉。
+    setTimeout(() => {
+      ;(global.lx as any).onPlayerLoadFailed?.(musicInfo.id)
+    }, 0)
   }).finally(() => {
     // 用「歌曲 id」比较而不是对象引用：加载期间播放信息可能被同 id 的新对象换代
     // （列表更新 / 切源等），引用比较会失败 → gettingUrlId 永久残留 → controller 的
