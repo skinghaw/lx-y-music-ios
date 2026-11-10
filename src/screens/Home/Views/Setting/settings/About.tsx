@@ -52,7 +52,7 @@ export default memo(() => {
     <Section>
       <View style={styles.part}>
         <Text style={{ ...styles.text, color: theme['c-font'] }}>
-          当前版本：<Text style={styles.boldText}>{version || '未知'}</Text>
+          当前版本：<Text style={styles.boldText}>{version ? `V${version}` : '未知'}</Text>
         </Text>
       </View>
       <View style={styles.part}>

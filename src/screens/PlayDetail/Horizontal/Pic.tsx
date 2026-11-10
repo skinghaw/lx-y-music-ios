@@ -141,6 +141,9 @@ export default memo(({ componentId: _componentId }: { componentId: string }) => 
         <View style={[styles.content, imageContainerStyle, { overflow: 'hidden' }]}>
           <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: imageContainerStyle.borderRadius, transform: [{ rotate: spin }] }}>
             <Image
+              // key 用封面地址：Image 换 source 会保留旧图直到新图解码完成，
+              // 切歌时会闪一下上一首的封面（新歌名 + 旧封面）。
+              key={musicInfo.pic ?? ''}
               url={musicInfo.pic}
               style={imageStyle}
             />

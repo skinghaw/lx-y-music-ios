@@ -6,6 +6,7 @@ import { useHorizontalMode } from '@/utils/hooks'
 import type { Position } from './ListMenu'
 import type { SelectMode } from './MultipleModeBar'
 import { useTheme } from '@/store/theme/hook'
+import { setCoverLoadPaused } from '@/core/music/coverUrl'
 import settingState from '@/store/setting/state'
 import { MULTI_SELECT_BAR_HEIGHT } from './MultipleModeBar'
 import { useI18n } from '@/lang'
@@ -351,6 +352,23 @@ const List = forwardRef<ListType, ListProps>(
       if (listId !== 'search') Keyboard.dismiss()
     }
 
+    // 滚动期间暂停封面加载（详见 core/music/coverUrl.ts）：每行进入视野都会申请封面，
+    // 队列无上限时快速滑动会堆积几十个请求，手指停下后还在陆续回调 setState ——
+    // 就是「列表停下还在抖」，省电模式（CPU 降频）下更明显。
+    const coverResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const pauseCoverLoadWhileScrolling = useCallback(() => {
+      setCoverLoadPaused(true)
+      if (coverResumeTimerRef.current) clearTimeout(coverResumeTimerRef.current)
+      coverResumeTimerRef.current = setTimeout(() => {
+        coverResumeTimerRef.current = null
+        setCoverLoadPaused(false)
+      }, 120)
+    }, [])
+    useEffect(() => () => {
+      if (coverResumeTimerRef.current) clearTimeout(coverResumeTimerRef.current)
+      setCoverLoadPaused(false)
+    }, [])
+
     // 底部悬浮层（迷你播放器 + 底部 Tab + 安全区）统一避让高度
     const bottomInset = useBottomOverlayInset()
 
@@ -380,6 +398,7 @@ const List = forwardRef<ListType, ListProps>(
         // 触发一次，VirtualizedList 的渲染窗口无法跟随滚动推进，表现为
         // 列表滚动到下方一片空白。
         {...phantomGuard.props}
+        onScroll={(e) => { phantomGuard.props.onScroll(e); pauseCoverLoadWhileScrolling() }}
         onScrollBeginDrag={() => { phantomGuard.props.onScrollBeginDrag(); handleScrollBeginDrag() }}
         // 列表头部的按钮触摸立即下发，避免概率性点击无响应
         delaysContentTouches={false}

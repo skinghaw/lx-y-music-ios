@@ -19,6 +19,39 @@ const MAX_CONCURRENT = 4
 let activeCount = 0
 const taskQueue: Array<() => void> = []
 
+/**
+ * 滚动期间暂停封面加载。
+ *
+ * 为什么需要：列表每行进入视野都会调 `fetchCoverUrl`，虽然同时只有 4 个在跑，
+ * 但**排队队列没有上限** —— 快速滑动时一次能堆几十上百个任务，滚动停下后它们
+ * 还在陆续发请求、陆续 setState 触发该行重渲染。表现为「手指停下来列表还在抖」，
+ * 省电模式（CPU 降频）下尤其明显。
+ *
+ * 现在滚动一开始就暂停入队（已在跑的 4 个不打断），停止 120ms 后恢复，
+ * 并通过 epoch 让所有挂载中的行重跑 effect 把可见封面补上。
+ */
+let coverLoadPaused = false
+let coverLoadEpoch = 0
+const resumeListeners = new Set<() => void>()
+
+export const setCoverLoadPaused = (paused: boolean) => {
+  if (coverLoadPaused === paused) return
+  coverLoadPaused = paused
+  if (paused) return
+  coverLoadEpoch++
+  // 恢复：让所有挂载中的行重新尝试（它们滚动期间拿不到封面）
+  for (const listener of resumeListeners) listener()
+}
+
+export const isCoverLoadPaused = () => coverLoadPaused
+
+export const getCoverLoadEpoch = () => coverLoadEpoch
+
+export const subscribeCoverLoadResume = (listener: () => void) => {
+  resumeListeners.add(listener)
+  return () => { resumeListeners.delete(listener) }
+}
+
 const runWithLimit = async(fn: () => Promise<string>): Promise<string> => {
   return new Promise<string>((resolve, reject) => {
     const execute = (): void => {
@@ -48,13 +81,18 @@ export const getCachedCoverUrl = (song: CoverSong): string => {
 
 export const fetchCoverUrl = async(song: CoverSong): Promise<string> => {
   // qs 源沿用既有跨平台匹配逻辑（含其独立缓存）
-  if (song.source === 'qs') return fetchQsCover(song as LX.Music.MusicInfoOnline)
+  if (song.source === 'qs') {
+    if (coverLoadPaused && !getCachedCoverUrl(song)) return ''
+    return fetchQsCover(song as LX.Music.MusicInfoOnline)
+  }
 
   const key = keyOf(song)
   const cached = coverCache.get(key)
   if (cached) return cached
   const inflight = coverInflight.get(key)
   if (inflight) return inflight
+  // 滚动中：不排队（缓存未命中就先空着，停下来会重试）
+  if (coverLoadPaused) return ''
 
   const task = runWithLimit(async() =>
     getPicPath({ musicInfo: song as LX.Music.MusicInfo, isRefresh: false }),

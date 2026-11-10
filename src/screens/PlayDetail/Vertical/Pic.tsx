@@ -201,6 +201,10 @@ export default memo(({ componentId: _componentId, maxCoverHeight = 0 }: { compon
       <CoverLongPressMenu musicInfo={menuMusicInfo} coverUrl={coverUrl} style={coverContainerStyle}>
         {coverUrl && !isLoadError ? (
           <AnimatedCover
+            // key 用封面地址：FastImage 换 source 时会**继续显示旧图**直到新图解码完成，
+            // 切歌那一下就会闪一下上一首的封面。换 key 让它重建，新图到位前显示占位，
+            // 不会出现「新歌名 + 旧封面」的错位。旋转角度本来就要在切歌时重置，无副作用。
+            key={coverUrl}
             source={{
               uri: coverUrl,
               headers: defaultHeaders,

@@ -39,6 +39,7 @@ import { getQualityOverride, setQualityOverride } from './qualityOverride'
 import { resetPlayFailureGuard } from './autoSkipGuard'
 import { markUserPaused } from './playIntent'
 import { learnPlayedQuality } from './qualityLearn'
+import { guardLog } from '@/utils/guardLog'
 import playerActions from '@/store/player/action'
 
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
@@ -107,6 +108,9 @@ export const isGettingUrlIdGateActive = () => {
   if (loggedStaleGateValue !== global.lx.gettingUrlId) {
     loggedStaleGateValue = global.lx.gettingUrlId
     // Release 的 JS console 会进系统日志：这一行是真机判断「闸门卡死」的直接证据
+    // 这条**不走 guardLog**：它是「闸门异常残留导致引擎事件被丢弃」的唯一真机证据，
+    // 每个进程最多打一次（下面用 loggedStaleGateValue 去重），必须无条件进系统日志，
+    // 否则用户报「卡片冻结」时没有任何可归因的痕迹（契约 sim-engine-event-gate 也依赖它）。
     console.log(`###LXPlayerGuard### gettingUrl 闸门超时放行（已 ${ageMs}ms，值=${global.lx.gettingUrlId}）`)
   }
   return false
@@ -171,7 +175,7 @@ const withPlayUrlDeadline = async<T>(promise: Promise<T>, musicInfo: LX.Music.Mu
       if (settled) return
       settled = true
       // Release 的 console 会进系统日志：真机判断「取链卡死」的直接证据
-      console.log(`###LXPlayerGuard### 取播放地址超时（${timeoutMs}ms），交给失败策略：${musicInfo.id}`)
+      guardLog(`取播放地址超时（${timeoutMs}ms），交给失败策略：${musicInfo.id}`)
       reject(new Error(global.i18n.t('player__get_url_timeout')))
     }, timeoutMs)
     promise.then(

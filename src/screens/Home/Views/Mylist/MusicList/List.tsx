@@ -27,6 +27,7 @@ import type { SelectMode } from './MultipleModeBar'
 import type { Position } from './ListMenu'
 import { filterListMusic } from './listFilter'
 import ListItem, { ITEM_HEIGHT } from './ListItem'
+import { setCoverLoadPaused } from '@/core/music/coverUrl'
 
 type FlatListType = FlatListProps<LX.Music.MusicInfo>
 
@@ -473,6 +474,29 @@ const List = forwardRef<ListType, ListProps>(
       void saveListPosition(listState.activeListId, nativeEvent.contentOffset.y)
     }
 
+    /**
+     * 滚动期间暂停封面加载（见 core/music/coverUrl.ts）。
+     *
+     * 每行进入视野都会申请封面，旧实现只限制「同时 4 个」，队列本身没有上限：
+     * 快速滑动一次能堆几十上百个任务，手指停下后它们还在陆续发请求、陆续 setState
+     * 让该行重渲染 —— 表现就是「列表停下还在抖」，省电模式（CPU 降频）下更明显。
+     * 这里在滚动时暂停入队，停止 120ms 后恢复，恢复时所有挂载中的行会重新取封面。
+     */
+    const coverResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const pauseCoverLoadWhileScrolling = useCallback(() => {
+      setCoverLoadPaused(true)
+      if (coverResumeTimerRef.current) clearTimeout(coverResumeTimerRef.current)
+      coverResumeTimerRef.current = setTimeout(() => {
+        coverResumeTimerRef.current = null
+        setCoverLoadPaused(false)
+      }, 120)
+    }, [])
+    useEffect(() => () => {
+      if (coverResumeTimerRef.current) clearTimeout(coverResumeTimerRef.current)
+      // 离开页面时必须解除全局暂停，否则其它列表的封面再也不会加载
+      setCoverLoadPaused(false)
+    }, [])
+
     // renderItem 引用必须永远不变：每次 List 重新渲染时若 renderItem 是新函数，
     // VirtualizedList 会重置渲染窗口回 initialNumToRender，表现为播放中列表
     // 「只显示前面部分、下方空白/加载不全」。通过 ref 镜像所有依赖，useCallback([])
@@ -589,7 +613,7 @@ const List = forwardRef<ListType, ListProps>(
       <FlatList
         ref={flatListRef}
         {...phantomGuard.props}
-        onScroll={(e) => { phantomGuard.props.onScroll(e); handleScroll(e) }}
+        onScroll={(e) => { phantomGuard.props.onScroll(e); handleScroll(e); pauseCoverLoadWhileScrolling() }}
         style={styles.list}
         onLayout={handleListLayout}
         contentContainerStyle={{ paddingBottom: bottomInset }}
