@@ -17,7 +17,8 @@ import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useSafeAreaBottom, useStatusbarHeight, useAppActive, usePlayDetailCovered } from '@/store/common/hook'
 import { useWindowSize } from '@/utils/hooks'
-import { applyOpacity } from '@/utils/colorOpacity'
+import { useLyricInactiveColors } from '@/utils/hooks/useLyricInactiveColors'
+import { pickHorizontalThemeLyricColors, type LyricInactiveColors } from '@/utils/lyricColor'
 import { AnimatedColorText } from '@/components/common/Text'
 import { setSpText } from '@/utils/pixelRatio'
 import settingState from '@/store/setting/state'
@@ -35,9 +36,11 @@ interface LineProps {
   onLayout: (lineNum: number, height: number, width: number, isActive: boolean) => void
   onPress: (index: number) => void
   wordsByIndex: ReadonlyArray<LxLyricWord[] | null>
+  /** 非激活行（未唱到 / 已唱过）的颜色，由父组件按设置统一算好传入 */
+  inactive: LyricInactiveColors
 }
 const LrcLine = memo(
-  ({ line, lineNum, activeLine, onLayout, onPress, wordsByIndex }: LineProps) => {
+  ({ line, lineNum, activeLine, onLayout, onPress, wordsByIndex, inactive }: LineProps) => {
     const theme = useTheme()
     const lrcFontSize = useSettingValue('playDetail.horizontal.style.lrcFontSize')
     const textAlign = useSettingValue('playDetail.style.align')
@@ -49,11 +52,16 @@ const LrcLine = memo(
     // 造成抖动且实测高度与累计偏移基准不一致、高亮行偏离中心。
     const words = wordsByIndex[lineNum] ?? null
 
+    // 与竖屏同一套规则：主题灰 = 历史外观；跟随壁纸/自定义 = 整块统一色系
     const colors = useMemo(() => {
-      return isActive
-        ? ([theme['c-primary'], theme['c-primary-alpha-200'], 1] as const)
-        : ([theme['c-350'], theme['c-300'], 0.8] as const)
-    }, [isActive, theme])
+      if (!isActive) {
+        return ([inactive.color, inactive.translationColor, inactive.opacity] as const)
+      }
+      if (inactive.activeColor) {
+        return ([inactive.activeColor, inactive.activeTranslationColor ?? inactive.activeColor, 1] as const)
+      }
+      return ([theme['c-primary'], theme['c-primary-alpha-200'], 1] as const)
+    }, [isActive, theme, inactive])
 
     const handleLayout = ({ nativeEvent }: LayoutChangeEvent) => {
       onLayout(lineNum, nativeEvent.layout.height, nativeEvent.layout.width, isActive)
@@ -86,7 +94,7 @@ const LrcLine = memo(
                 size={size}
                 isActive={isActive}
                 playedColor={colors[0]}
-                inactiveColor={theme['c-350']}
+                inactiveColor={isActive ? (inactive.activeWordColor ?? inactive.color) : inactive.color}
               />
               )
             : (
@@ -135,7 +143,9 @@ const LrcLine = memo(
       prevProps.activeLine != nextProps.lineNum &&
       nextProps.activeLine != nextProps.lineNum &&
       prevProps.onPress === nextProps.onPress &&
-      prevProps.wordsByIndex === nextProps.wordsByIndex
+      prevProps.wordsByIndex === nextProps.wordsByIndex &&
+      // 颜色是父组件算好的稳定对象：只有设置/主题/壁纸变化时才换引用
+      prevProps.inactive === nextProps.inactive
     )
   },
 )
@@ -149,14 +159,8 @@ export default () => {
   const safeAreaBottom = useSafeAreaBottom()
   const statusBarHeight = useStatusbarHeight()
   const { height: winHeight } = useWindowSize()
-  // 「歌词底色」（设置 → 主题 → 歌词底色）：与竖屏同一套设置，横屏歌词区也盖上
-  // 同一层主题色底衬，避免同一个设置在横竖屏表现不一致。颜色取 c-content-background。
-  const theme = useTheme()
-  const lyricBgOpacity = useSettingValue('theme.lyricBgOpacity')
-  const lyricBgColor = useMemo(
-    () => applyOpacity(theme['c-content-background'], lyricBgOpacity),
-    [theme, lyricBgOpacity],
-  )
+  // 非激活行颜色：与竖屏同一个设置，但「主题」模式下各自沿用自己那套灰（c-350/c-300）
+  const inactive = useLyricInactiveColors(pickHorizontalThemeLyricColors)
   const lyricLines = useLrcSet()
   const { line } = useLrcPlay()
   // 逐字时间轴（与 lyricLines 同序）：第 i 项为第 i 行歌词的逐字数组；无逐字（纯 LRC）为 null。
@@ -715,8 +719,8 @@ export default () => {
   // useCallback 稳定 renderItem：依赖项均为稳定引用或低频变化值（line 每行切换变化一次），
   // 配合 LrcLine 的 memo 比较器，行切换时只有新旧激活两行重渲染（对齐竖屏实现）。
   const renderItem: FlatListType['renderItem'] = useCallback(({ item, index }: { item: Line, index: number }) => {
-    return <LrcLine line={item} lineNum={index} activeLine={line} onLayout={handleLineLayout} onPress={handleLinePress} wordsByIndex={wordsByIndex} />
-  }, [line, handleLineLayout, handleLinePress, wordsByIndex])
+    return <LrcLine line={item} lineNum={index} activeLine={line} onLayout={handleLineLayout} onPress={handleLinePress} wordsByIndex={wordsByIndex} inactive={inactive} />
+  }, [line, handleLineLayout, handleLinePress, wordsByIndex, inactive])
   // 模块级常量：keyExtractor 每次渲染换新引用同样会让 VirtualizedList 多做一次比对。
   // 与竖屏一致用行索引作 key：切歌时行组件按 key 复用、仅 props 更新，
   // 避免把 text 拼进 key 导致切歌时整表卸载重建（行内动画状态也要重挂）。
@@ -733,8 +737,6 @@ export default () => {
 
   return (
     <View style={[styles.container, { paddingBottom: safeAreaBottom }]} {...panResponder.panHandlers}>
-      {/* 歌词底色：铺满歌词面板、置于列表之下；不拦截点击/拖动手势 */}
-      <View pointerEvents="none" style={[styles.lyricBg, { backgroundColor: lyricBgColor }]} />
       <FlatList
         // key 随歌词内容变化：强制重新挂载，使 initialNumToRender（整首行数）在
         // “切歌 / 异步歌词到达”时也生效，首屏把每一行都渲染一次并完成实测（对齐竖屏）。
@@ -774,13 +776,6 @@ const styles = createStyle({
     flex: 1,
     paddingLeft: 20,
     paddingRight: 20,
-  },
-  lyricBg: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
   },
   line: {
     paddingTop: 12,

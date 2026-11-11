@@ -246,11 +246,13 @@ const defaultSetting: LX.AppSetting = {
   'theme.customBgPicPath': '',
   'theme.picOpacity': 76,
   'theme.subContainerOpacity': 50,
-  // 「歌词底色」（0~100）：播放页歌词区域盖在动态背景（模糊封面/自定义背景）之上的一层
-  // 主题色底衬，颜色取当前主题的 c-content-background，只调整浓度。
-  // 30 = 默认的轻底衬（既保留动态壁纸的观感，又让歌词在亮封面/花背景上看得清）；
-  // 0 = 完全不加（回到纯看壁纸的历史外观），100 = 完全盖住壁纸。
-  'theme.lyricBgOpacity': 30,
+  // 「未播放歌词颜色」：播放页里**非激活行**（还没唱到的、以及已经唱过的）的文字颜色。
+  // 取值：
+  //   'auto'   —— 跟随动态壁纸（取当前背景图的平均色算明暗，亮底给深灰、暗底给浅灰）；
+  //   'theme'  —— 主题自带的灰（c-450 / c-400，历史外观）；
+  //   '#rrggbb' —— 自定义颜色。
+  // 背景色与灰色撞在一起看不清时改这里，而不是给歌词区铺底板（后者会糊掉整张壁纸）。
+  'theme.lyricInactiveColor': 'auto',
 }
 
 if (new Date().getMonth() < 2) {

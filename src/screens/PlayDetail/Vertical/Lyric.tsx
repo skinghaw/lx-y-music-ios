@@ -24,7 +24,8 @@ import { setSpText } from '@/utils/pixelRatio'
 import settingState from '@/store/setting/state'
 import playerState from '@/store/player/state'
 import { useWindowSize } from '@/utils/hooks'
-import { applyOpacity } from '@/utils/colorOpacity'
+import { useLyricInactiveColors } from '@/utils/hooks/useLyricInactiveColors'
+import type { LyricInactiveColors } from '@/utils/lyricColor'
 import KaraokeLyric from '@/screens/PlayDetail/components/KaraokeLyric'
 import { useAppActive, usePlayDetailCovered } from '@/store/common/hook'
 // import { screenkeepAwake } from '@/utils/nativeModules/utils'
@@ -83,9 +84,11 @@ interface LineProps {
   onPress: (index: number) => void
   isSmallWindow?: boolean
   wordsByIndex: ReadonlyArray<LxLyricWord[] | null>
+  /** 非激活行（未唱到 / 已唱过）的颜色，由父组件按设置统一算好传入 */
+  inactive: LyricInactiveColors
 }
 const LrcLine = memo(
-  ({ line, lineNum, activeLine, onLayout, onPress, isSmallWindow, wordsByIndex }: LineProps) => {
+  ({ line, lineNum, activeLine, onLayout, onPress, isSmallWindow, wordsByIndex, inactive }: LineProps) => {
     const theme = useTheme()
     const lrcFontSize = useSettingValue('playDetail.vertical.style.lrcFontSize')
     const textAlign = useSettingValue('playDetail.style.align')
@@ -97,11 +100,19 @@ const LrcLine = memo(
     // 造成抖动且实测高度与累计偏移基准不一致、高亮行偏离中心。
     const words = wordsByIndex[lineNum] ?? null
 
+    // 颜色来自设置「未播放歌词颜色」：
+    //   · 主题灰 → 历史外观（灰字 + 主题色高亮当前行）；
+    //   · 跟随壁纸 / 自定义 → **整块歌词统一用同一色系**，当前行满色、其它行弱化，
+    //     靠明暗 + 逐字进度定位当前行，避免「一半新色一半主题色」的割裂感。
     const colors = useMemo(() => {
-      return isActive
-        ? ([theme.isDark ? theme['c-font'] : theme['c-primary-font-active'], theme['c-primary-alpha-200'], 1] as const)
-        : ([theme['c-450'], theme['c-400'], 0.8] as const)
-    }, [isActive, theme])
+      if (!isActive) {
+        return ([inactive.color, inactive.translationColor, inactive.opacity] as const)
+      }
+      if (inactive.activeColor) {
+        return ([inactive.activeColor, inactive.activeTranslationColor ?? inactive.activeColor, 1] as const)
+      }
+      return ([theme.isDark ? theme['c-font'] : theme['c-primary-font-active'], theme['c-primary-alpha-200'], 1] as const)
+    }, [isActive, theme, inactive])
 
     // 行布局（字号/字重/行高）与激活状态解耦：激活行仅靠颜色高亮，不再放大加粗。
     // 否则切行瞬间文字变宽 → 换行数变化 → 行高突变，FlatList 重布局 + 回正滚动叠加
@@ -138,7 +149,7 @@ const LrcLine = memo(
                 size={size}
                 isActive={isActive}
                 playedColor={colors[0]}
-                inactiveColor={theme['c-450']}
+                inactiveColor={isActive ? (inactive.activeWordColor ?? inactive.color) : inactive.color}
               />
               )
             : (
@@ -189,6 +200,8 @@ const LrcLine = memo(
       nextProps.activeLine != nextProps.lineNum &&
       prevProps.onPress === nextProps.onPress &&
       prevProps.wordsByIndex === nextProps.wordsByIndex &&
+      // 颜色是父组件算好的稳定对象：只有设置/主题/壁纸变化时才换引用
+      prevProps.inactive === nextProps.inactive &&
       // onLayout 引用稳定（useCallback），无需比较；isSmallWindow 变化时必须放行更新，
       // 否则小屏/大屏切换后行内边距不刷新。
       prevProps.isSmallWindow === nextProps.isSmallWindow
@@ -198,15 +211,9 @@ const LrcLine = memo(
 
 export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHeight?: number }) => {
   const lyricLines = useLrcSet()
-  // 「歌词底色」（设置 → 主题 → 歌词底色）：盖在动态背景之上的半透明底衬，
-  // 颜色跟随当前主题（c-content-background），只调浓度。封面偏亮/花色复杂时
-  // 歌词会被背景吃掉，加这一层就能保证对比度。默认 30，0 = 不盖。
-  const theme = useTheme()
-  const lyricBgOpacity = useSettingValue('theme.lyricBgOpacity')
-  const lyricBgColor = useMemo(
-    () => applyOpacity(theme['c-content-background'], lyricBgOpacity),
-    [theme, lyricBgOpacity],
-  )
+  // 非激活行（未唱到 / 已唱过）的颜色：设置 → 主题 →「未播放歌词颜色」。
+  // 只改文字颜色，不给歌词区铺底板 —— 铺底板会把整张动态壁纸糊掉。
+  const inactive = useLyricInactiveColors()
   const { line } = useLrcPlay()
   // 逐字时间轴（与 lyricLines 同序）：第 i 项为第 i 行歌词的逐字数组；无逐字（纯 LRC）为 null。
   // 激活行据此走逐字卡拉OK渲染，否则退回整行高亮。
@@ -794,8 +801,8 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
   // useCallback 稳定 renderItem：依赖项均为稳定引用或低频变化值（line 每行切换变化一次），
   // 配合 LrcLine 的 memo 比较器，行切换时只有新旧激活两行重渲染。
   const renderItem: FlatListType['renderItem'] = useCallback(({ item, index }: { item: Line, index: number }) => {
-    return <LrcLine line={item} lineNum={index} activeLine={line} onLayout={handleLineLayout} onPress={handleLinePress} isSmallWindow={isSmallWindow} wordsByIndex={wordsByIndex} />
-  }, [line, handleLineLayout, handleLinePress, isSmallWindow, wordsByIndex])
+    return <LrcLine line={item} lineNum={index} activeLine={line} onLayout={handleLineLayout} onPress={handleLinePress} isSmallWindow={isSmallWindow} wordsByIndex={wordsByIndex} inactive={inactive} />
+  }, [line, handleLineLayout, handleLinePress, isSmallWindow, wordsByIndex, inactive])
   const getkey = KEY_EXTRACTOR
 
   const handlePageLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
@@ -821,9 +828,6 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
 
   return (
     <View style={{ flex: 1, width: '100%' }} onLayout={handlePageLayout} collapsable={false}>
-      {/* 歌词底色：绝对铺满歌词页、置于列表之下；pointerEvents=none 不拦截歌词行的点击。
-          浓度 0 时颜色 alpha 为 0，等于不存在，不影响默认外观与性能。 */}
-      <View pointerEvents="none" style={[styles.lyricBg, { backgroundColor: lyricBgColor }]} />
       <FlatList
         // key 随歌词内容变化：强制重新挂载，使 initialNumToRender（整首行数）生效，
         // 首屏把每一行都渲染一次并完成实测（详见上方 lyricKey 注释）。
@@ -876,13 +880,6 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
 }
 
 const styles = createStyle({
-  lyricBg: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
   line: {
     paddingTop: 12,
     paddingBottom: 12,

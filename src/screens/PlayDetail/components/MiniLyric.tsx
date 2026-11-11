@@ -6,6 +6,8 @@ import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
 import { useSettingValue } from '@/store/setting/hook'
 import { useWindowSize } from '@/utils/hooks'
+import { useLyricInactiveColors } from '@/utils/hooks/useLyricInactiveColors'
+import { pickMiniLyricThemeLyricColors } from '@/utils/lyricColor'
 
 // 迷你歌词显示「上一行 / 当前行 / 下一行」三行，字号比原先明显放大。
 // 相邻行只做弱化显示（保持整体高度稳定，不因首/末行缺行而抖动）。
@@ -55,8 +57,11 @@ const MiniLyric = ({ onPress, style }: { onPress?: () => void, style?: any }) =>
     }
   }, [activeLine, lyricLines])
 
-  const activeColor = theme.isDark ? theme['c-font'] : theme['c-primary']
-  const inactiveColor = theme['c-font-label']
+  // 与播放页歌词共用「未播放歌词颜色」设置：主题灰 = 历史外观（相邻行 c-font-label）；
+  // 跟随壁纸 / 自定义 = 整块迷你歌词也换成同一色系，当前行满色、相邻行弱化。
+  const lyricColors = useLyricInactiveColors(pickMiniLyricThemeLyricColors)
+  const activeColor = lyricColors.activeColor ?? (theme.isDark ? theme['c-font'] : theme['c-primary'])
+  const inactiveColor = lyricColors.translationColor
   const lineGap = isSmallWindow ? LINE_GAP_SMALL : LINE_GAP_NORMAL
   // 容器与行内样式用 useMemo 缓存，避免每次渲染生成新对象（对齐项目样式规范）。
   // prev 行**不带** marginTop；current / 翻译 / next 各带一份 ⇒ 两个间隙各得一份（见文件头说明）。

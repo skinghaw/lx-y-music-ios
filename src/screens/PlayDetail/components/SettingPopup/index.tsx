@@ -6,6 +6,7 @@ import { useI18n } from '@/lang'
 import SettingVolume from './settings/SettingVolume'
 import SettingPlaybackRate from './settings/SettingPlaybackRate'
 import SettingLrcFontSize from './settings/SettingLrcFontSize'
+import SettingLrcColor from './settings/SettingLrcColor'
 import SettingLrcAlign from './settings/SettingLrcAlign'
 import SettingMiniLyricAlign from './settings/SettingMiniLyricAlign'
 import SettingCoverSpin from '@/screens/PlayDetail/components/SettingPopup/settings/SettingCoverSpin.tsx'
@@ -47,6 +48,8 @@ export default forwardRef<SettingPopupType, SettingPopupProps>(({ direction, ...
           <SettingPlaybackRate />
           <SettingSoundEffect />
           <SettingLrcFontSize direction={direction} />
+          {/* 歌词颜色紧跟在字号之后：这两项都是「歌词怎么显示」，用户调完字号就会顺手调颜色 */}
+          <SettingLrcColor />
           <SettingCoverSize />
           <SettingLrcAlign />
           <SettingMiniLyricAlign />

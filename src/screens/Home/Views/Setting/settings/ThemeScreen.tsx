@@ -7,7 +7,7 @@ import IsLandscapeStretch from './Theme/IsLandscapeStretch'
 import SonglistColumns from './Theme/SonglistColumns'
 import IsFontShadow from './Theme/IsFontShadow'
 import Blur from './Theme/Blur'
-import LyricBgOpacity from './Theme/LyricBgOpacity'
+import LyricTextColor from './Theme/LyricTextColor'
 import LiquidGlassToggle from './Theme/LiquidGlassToggle'
 import GlassOpacity from './Theme/GlassOpacity'
 import CustomBg from './Theme/CustomBg'
@@ -33,13 +33,14 @@ export default memo(() => {
       <Theme />
       <ThemeMode />
       <IsDynamicBg />
+      {/* 「未播放歌词颜色」放在主题页靠前位置：它直接决定歌词在动态壁纸上的可读性，
+          用户找它时不应该翻到页面中段（上一版放在模糊度后面，用户反馈「入口看不到」） */}
+      <LyricTextColor />
       <IsLandscapeStretch />
       <SonglistColumns />
       <CustomBg />
       <PicOpacity />
       <Blur />
-      {/* 「歌词底色」紧跟背景模糊度：两者都是「播放页壁纸怎么呈现」，放在一起更顺手 */}
-      <LyricBgOpacity />
       {/* 液态玻璃开关（仅 iOS 14~26.1，26.2+ 整行隐藏）：开 = vendored Metal 液态玻璃，关 = 系统磨砂 */}
       <LiquidGlassToggle />
       {showGlassOpacity && <GlassOpacity />}
