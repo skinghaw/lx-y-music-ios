@@ -1,5 +1,5 @@
 import TrackPlayer from 'react-native-track-player'
-import { Platform } from 'react-native'
+import { AppState, Platform } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
 import { exitApp } from '@/core/common'
 import { isGettingUrlIdGateActive, playNext, setMusicUrl } from '@/core/player/player'
@@ -122,6 +122,19 @@ export const initUnifiedPlayerController = () => {
   // （core/player/player.ts 的 withPlayUrlDeadline），这里只管「动作下发后多久没出声
   // 就算这一步失败、进入下一步」。
   const STEP_TIMEOUT_DEFAULT_SEC = 8
+  /**
+   * 后台时把每一步的等待时间放大。
+   *
+   * 起因（用户 2026-11-12 反馈「后台播放偶尔卡一下，像网卡，切前台就好」）：
+   * iOS 给非活跃 App 的网络与 CPU 配额更低，音频流在后台缓冲变慢是常态，
+   * 缓冲超过 8s 就够触发一次「刷新地址 / 换源」——而换源会真的重新拉流，
+   * 用户听到的就是「卡一下」。前台网络快，同样的逻辑从不触发，所以只有后台有症状。
+   * 后台按 2.5 倍等，同时 tick 里再加一道「位置还在推进就不打断」。
+   */
+  const BG_WAIT_FACTOR = 2.5
+  const isAppInBackground = () => AppState.currentState !== 'active'
+  // 上一次看门狗到期时记录到的播放位置，用来判断「是真卡住还是只是慢」
+  let lastGuardPosition = -1
   const getStepTimeoutMs = () => {
     const sec = Number(settingState.setting['player.failoverStepTimeout'])
     const safeSec = Number.isFinite(sec) && sec >= 5 ? sec : STEP_TIMEOUT_DEFAULT_SEC
@@ -161,7 +174,8 @@ export const initUnifiedPlayerController = () => {
     // 只剩「卡在缓冲中」。现在只有最后的 playNext 动作受它控制。
     const sec = Number(settingState.setting['player.playUrlTimeout'])
     const fetchMs = (Number.isFinite(sec) && sec > 0 ? sec : 20) * 1000 + 5000
-    const waitMs = guardPhase === 'fetch' ? fetchMs : (stepWaitMs ?? getStepTimeoutMs())
+    const baseWaitMs = guardPhase === 'fetch' ? fetchMs : (stepWaitMs ?? getStepTimeoutMs())
+    const waitMs = isAppInBackground() ? Math.round(baseWaitMs * BG_WAIT_FACTOR) : baseWaitMs
     guardLog(`看门狗启动（${guardPhase}，${waitMs}ms，已做步骤=${[...stepCounts.entries()].map(([k, v]) => `${k}x${v}`).join(',') || '无'}）`)
     guardTimeout = BackgroundTimer.setTimeout(() => {
       guardTimeout = null
@@ -182,6 +196,7 @@ export const initUnifiedPlayerController = () => {
     if (!info) return
     awaitingSound = true
     awaitingTrackId = info.id
+    lastGuardPosition = -1
     guardPhase = phase
     armGuard()
   }
@@ -234,6 +249,17 @@ export const initUnifiedPlayerController = () => {
     if (!stepExtended && isGettingUrlIdGateActive()) {
       stepExtended = true
       guardLog('取链仍在进行，本步延长一轮')
+      armGuard()
+      return
+    }
+    // 后台 + 位置仍在推进 = 只是缓冲慢，不是放不出来：再等一轮，不要换源打断它。
+    // 这一步只延长一次，真卡死（位置不动）仍会照常推进失败链。
+    const position = Number(playerState.progress.nowPlayTime)
+    const stillMoving = Number.isFinite(position) && position > lastGuardPosition + 0.3
+    lastGuardPosition = Number.isFinite(position) ? position : lastGuardPosition
+    if (isAppInBackground() && stillMoving && !stepExtended) {
+      stepExtended = true
+      guardLog('后台播放仍在推进，延长一轮（不换源）')
       armGuard()
       return
     }

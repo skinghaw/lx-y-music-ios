@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { getBgPicColor, getBlurredPic, getCachedBgPicColor, getCachedBlurredPic, invalidateBlurredPic } from '@/utils/nativeModules/utils'
+import { useAppActive } from '@/store/common/hook'
 
 /**
  * 取「已模糊的背景图」本地缓存地址（原生按 图片地址 + 模糊半径 生成一次并落盘复用，
@@ -26,6 +27,8 @@ export const useBlurredPic = (
   // 初始值直接取内存缓存：命中时首帧就能画本地图，不再经历“等桥调用”的空白帧。
   const [blurredUri, setBlurredUri] = useState<string | null>(() => getCachedBlurredPic(uri, blurRadius))
   const [avgColor, setAvgColor] = useState<string | null>(() => getCachedBgPicColor(uri, blurRadius))
+  // 后台不生成模糊图（见下方 effect 注释）：回到前台后本引用变化，effect 会自动补做。
+  const appActive = useAppActive()
 
   useEffect(() => {
     if (!uri || blurRadius <= 0) {
@@ -39,6 +42,11 @@ export const useBlurredPic = (
     const cachedColor = getCachedBgPicColor(uri, blurRadius)
     if (cachedColor) setAvgColor(cachedColor)
 
+    // 后台不生成：iOS 后台 CPU 配额很低，而模糊图生成是「下载原图 → 解码 → vImage 卷积」，
+    // 每切一首歌都要跑一遍。它和音频抢 CPU 时，用户听到的就是「后台偶尔卡一下，切前台就好」。
+    // 缓存命中（上面的同步读取）照常生效，只有「需要新生成」时才让路给播放。
+    if (!appActive) return
+
     let cancelled = false
     const run = async() => {
       const path = cachedPath ?? await getBlurredPic(uri, blurRadius)
@@ -51,7 +59,7 @@ export const useBlurredPic = (
     }
     void run()
     return () => { cancelled = true }
-  }, [uri, blurRadius])
+  }, [uri, blurRadius, appActive])
 
   const onImageError = useCallback(() => {
     // 缓存文件被「清理缓存」删除等异常：作废本地记录，回退到远程图 + blurRadius 兜底，
