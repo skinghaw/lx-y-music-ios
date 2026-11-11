@@ -5,6 +5,7 @@ import { useSettingValue } from '@/store/setting/hook'
 import { useI18n } from '@/lang'
 import { getPlayQuality } from '@/core/music/utils'
 import { getQualityOverride } from '@/core/player/qualityOverride'
+import { getPlayedQuality } from '@/core/player/playQualityMemory'
 import { openPlayQualityPanel, openPlaySourcePanel } from '@/core/player/playPanels'
 import Badge, { type BadgeType } from '@/components/common/Badge'
 import { createStyle } from '@/utils/tools'
@@ -52,10 +53,13 @@ function getQualityBadge(quality: string, t: (k: string) => string): { label: st
 
 /** 可点击的平台 / 音质徽标（2026-11-09 用户需求：点平台换源、点音质换音质）。
  *
- * 显示规则（音质）：
- *   1. 单曲覆盖（播放页手动切过）> 实际取链返回的真实档位 > 按设置算出来的档位。
- *      真实档位要按 musicId 比对 —— 切歌瞬间 store 里的值还是上一首的。
- *   2. 平台徽标始终显示当前播放这首歌**实际所在平台**（换源后会变成新平台）。
+ * 显示规则（音质）—— 2026-11-11 按用户反馈调整顺序：
+ *   1. **真实档位优先**：这次流实际取到的档位 > 这首歌上次播过记住的档位。
+ *      用户实测「设置里锁了某档位，徽标就一直是那一档，看不到真实匹配到的」——
+ *      旧顺序把「单曲覆盖」放在最前，且流音质缺失时直接退回「按设置算」，
+ *      两者都会把设置值伪装成真值。
+ *   2. 还没取到链时，才用「单曲覆盖（播放页手动选过）> 按设置算出来的档位」兜底。
+ *   3. 平台徽标始终显示当前播放这首歌**实际所在平台**（换源后会变成新平台）。
  */
 export default memo(({ inline = false, vertical = false }: { inline?: boolean, vertical?: boolean }) => {
   const t = useI18n()
@@ -78,11 +82,13 @@ export default memo(({ inline = false, vertical = false }: { inline?: boolean, v
 
   const qualityBadge = useMemo(() => {
     if (!musicInfo || musicInfo.source === 'local') return null
+    // ① 真实档位（这次流 / 这首歌上次播过的）
+    const actualQuality = (streamQuality.musicId === musicInfo.id ? streamQuality.quality : null) ??
+      getPlayedQuality(musicInfo.id)
+    if (actualQuality) return getQualityBadge(actualQuality, t)
+    // ② 还没取到链：单曲覆盖 > 设置
     const override = getQualityOverride(musicInfo.id)
     if (override) return getQualityBadge(override, t)
-    if (streamQuality.musicId === musicInfo.id && streamQuality.quality) {
-      return getQualityBadge(streamQuality.quality, t)
-    }
     try {
       const quality = getPlayQuality(playQuality as LX.Quality, musicInfo as LX.Music.MusicInfoOnline)
       return getQualityBadge(quality, t)

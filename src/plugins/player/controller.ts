@@ -13,6 +13,7 @@ import { savePlayInfo } from '@/utils/data'
 import { notePlayFailure, resetPlayFailureGuard, shouldStopAutoSkip } from '@/core/player/autoSkipGuard'
 import { getTargetPlayQuality } from '@/core/player/qualityOverride'
 import { markUnplayable, clearUnplayable } from '@/core/player/unplayable'
+import { forgetToggleSource } from '@/utils/data/toggleSourceCache'
 import { isUserPaused } from '@/core/player/playIntent'
 import { setToggleOrderMode } from '@/core/music/toggleOrder'
 import { normalizeFailoverChain, type FailoverStep } from '@/config/playStrategy'
@@ -97,6 +98,8 @@ export const initUnifiedPlayerController = () => {
   let stepWaitMs: number | null = null
   // 「出声确认」计时：playing 之后 N 秒内没有再进 loading/buffering 才算真的播起来了
   let settleTimeout: number | null = null
+  // 已经按「播完」处理过的歌 id（见 handlePossibleTrackEnd：避免 stopped + idle 连跳两首）
+  let endHandledTrackId = ''
   const SETTLE_CONFIRM_MS = 3000
 
   // 每一步最多做几次：对齐上游的失败阶梯上限（音质逐级降 / 刷新两次 / 换源一次）
@@ -430,7 +433,11 @@ export const initUnifiedPlayerController = () => {
     if (delayNextTimeout != null) return
     setStatusText(global.i18n.t('player__error'))
     // 在歌单里留下痕迹：这首歌所有平台/音质都失败了，列表把它画灰
-    markUnplayable(playerState.playMusicInfo.musicInfo?.id)
+    const failedId = playerState.playMusicInfo.musicInfo?.id
+    markUnplayable(failedId)
+    // 这首歌的换源记录也一并作废：记录指向的平台刚刚已经被证明放不出来，
+    // 留着它下次播放会优先命中同一个死源（见 utils/data/toggleSourceCache）。
+    forgetToggleSource(failedId)
     notePlayFailure()
     if (shouldStopAutoSkip()) {
       guardLog(`连续播放失败达到上限，停止自动跳歌（${reason}）`)
@@ -462,6 +469,44 @@ export const initUnifiedPlayerController = () => {
     clearDelayNextTimeout()
     clearSettleTimeout()
     stopAwaitingSound()
+    endHandledTrackId = ''
+  }
+
+  /**
+   * 「播到结尾，但引擎只发了 stopped / idle」的兜底：按播完处理，正常接下一首。
+   *
+   * 用户实测（2026-11-11）：锁屏播放时，某些歌**还剩两秒**就停了，也不自动下一首。
+   * 原因是音源返回的音频流时长比歌单里的 interval 略短（尾部被裁 / 转码误差），
+   * 引擎到达流尾时发的是 `stopped` / `idle` 而不是 `ended` —— 而
+   * `paused / stopped / idle` 分支只做「暂停」处理，没有人接下一首。
+   *
+   * 判定条件全部满足才动作：
+   *   ① 不是用户主动暂停（isUserPaused）；
+   *   ② 不是定时退出（isPlayedStop）；
+   *   ③ 引擎位置已经落在时长末尾 3 秒内；
+   *   ④ 同一首歌只处理一次（避免 stopped + idle 连发时跳两首）。
+   */
+  const END_TOLERANCE_SEC = 3
+  const handlePossibleTrackEnd = (trackId: string | null | undefined) => {
+    if (!trackId || endHandledTrackId === trackId) return
+    if (global.lx.isPlayedStop) return
+    if (isUserPaused()) return
+    const duration = playerState.progress.maxPlayTime
+    if (!(duration > END_TOLERANCE_SEC)) return
+    void getPositionStamped().then((stamped) => {
+      const position = stamped.position
+      if (!(position > 0)) return
+      if (duration - position > END_TOLERANCE_SEC) return
+      if (playerState.musicInfo.id !== trackId) return
+      endHandledTrackId = trackId
+      guardLog(`引擎在结尾停止（${position.toFixed(2)}/${duration}），按播完处理 → 下一首`)
+      // 别让起播看门狗把「正常播完」当成卡死再去换源
+      stopAwaitingSound()
+      global.app_event.playerPause()
+      global.app_event.pause()
+      global.app_event.playerEnded()
+      global.app_event.playerEmptied()
+    }).catch(() => {})
   }
 
   const handleControllerError = () => {
@@ -591,6 +636,9 @@ export const initUnifiedPlayerController = () => {
             global.app_event.playerPause()
             if (event.driver == 'nativeFlac') void getPositionStamped().then(async(stamped) => pauseNowPlaying({ elapsedTime: stamped.position, ...elapsedSnapshotFields(stamped) }).catch((error) => { reportNowPlayingBridgeFailure('pauseNowPlaying(nativeFlac)', error) }))
             global.app_event.pause()
+            // 「到结尾了但引擎只报 stopped/idle」→ 当作播完，接下一首
+            // （用户实测：锁屏时个别歌剩 2 秒就停住，见 handlePossibleTrackEnd 注释）
+            if (event.state != 'paused') handlePossibleTrackEnd(playerState.musicInfo.id)
             break
         }
         if (global.lx.isPlayedStop) void handleExitApp('Timeout Exit')

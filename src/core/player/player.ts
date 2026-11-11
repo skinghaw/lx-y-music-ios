@@ -30,6 +30,7 @@ import { getFailoverOrderMode, isFailoverSwitchEnabled, normalizeFailoverChain }
 import { setToggleOrderMode } from '@/core/music/toggleOrder'
 import { clearForceToggle, isForceToggle } from '@/core/music/toggleRequest'
 import { writeBackToggleSource } from '@/core/music/toggleWriteBack'
+import { getCachedToggleSource } from '@/utils/data/toggleSourceCache'
 import { addListMusics, removeListMusics } from '@/core/list'
 import { addDislikeInfo } from '@/core/dislikeList'
 import { getUnifiedPlaybackState } from '@/plugins/player/engine'
@@ -196,13 +197,14 @@ const withPlayUrlDeadline = async<T>(promise: Promise<T>, musicInfo: LX.Music.Mu
 }
 
 let cancelDelayRetry: (() => void) | null = null
-const delayRetry = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh = false): Promise<PlayUrlInfo | null> => {
+const delayRetry = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh = false, quality?: LX.Quality): Promise<PlayUrlInfo | null> => {
   // if (cancelDelayRetry) cancelDelayRetry()
   return new Promise<PlayUrlInfo | null>((resolve, reject) => {
     const time = getRandom(2, 6)
     setStatusText(global.i18n.t('player__getting_url_delay_retry', { time }))
     const tiemout = setTimeout(() => {
-      getMusicPlayUrl(musicInfo, isRefresh, true).then((result) => {
+      // isRetryed=true：这是最后一次机会，再被限流就交给失败链（换平台），不能继续等
+      getMusicPlayUrl(musicInfo, isRefresh, true, quality).then((result) => {
         cancelDelayRetry = null
         resolve(result)
       }).catch(async(err: any) => {
@@ -238,9 +240,15 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   // （那条路 allowToggleSource=false，会拿回同一个放不出声的地址）。
   // 见 core/music/toggleRequest.ts 的说明。
   const forceToggle = isForceToggle(musicInfo.id)
+  const baseInfo = 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
+  // 换源结果有两个来源：
+  //   ① 这条歌单记录自己的 meta.toggleMusicInfo（落雪原生「手动换源」写的就是它）；
+  //   ② 全局换源缓存表（跨歌单 / 跨入口命中，见 utils/data/toggleSourceCache）。
+  // 缓存优先：它是「最近一次成功的换源结果」；meta 可能是很久以前写的，那个平台
+  // 现在也放不出来了 —— 那时失败链会 forceToggle 再换一次并覆盖缓存。
   const toggleMusicInfo = forceToggle
     ? null
-    : ('progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo).meta.toggleMusicInfo
+    : (getCachedToggleSource(baseInfo.id, baseInfo.source) ?? baseInfo.meta.toggleMusicInfo ?? null)
   const effectiveRefresh = isRefresh || forceToggle
 
   // 单曲音质覆盖（播放页点音质徽标切换）优先于全局设置：否则下一次刷新 URL
@@ -279,7 +287,15 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
       isStaleMusicLoad(musicInfo) ||
       err.message == requestMsg.cancelRequest) return null
 
-    if (err.message == requestMsg.tooManyRequests) return delayRetry(musicInfo, isRefresh)
+    if (err.message == requestMsg.tooManyRequests) {
+      // ⚠️ 限流重试必须有上界（2026-11-11 用户实测「闪退后整个歌单都卡在缓冲」）。
+      // 旧实现不管是不是重试过，一律 delayRetry → 平台把请求打回 429 时
+      // 就变成「等 2~6 秒 → 再请求 → 又被限流 → 再等」的**无限循环**：
+      // 界面永远停在缓冲中，失败链的换源/换平台一步都轮不到；
+      // 同一平台的歌全都会这样（换个歌单/换平台就正常）。只允许重试一次。
+      if (!isRetryed) return delayRetry(musicInfo, isRefresh, quality)
+      throw err
+    }
 
     // 超时直接上抛，不再「再试一次整条链」：那等于把 30s 翻倍，用户看到的就是
     // 「一直在缓冲」。重试交给 controller 的策略机（降音质 / 换源 / 跳歌）。

@@ -14,6 +14,7 @@ import { getAppCacheSize, clearAppCache, enforceCacheLimit } from '@/utils/nativ
 import { clearLyric, clearMusicUrl, clearOtherSource, getMetaCache } from '@/utils/data'
 import { clearSonglistDetailCache, getSonglistDetailCacheSummary } from '@/utils/data/songlistDetail'
 import { clearPlaylistIndexCache, getPlaylistIndexCacheSummary } from '@/utils/data/playlistIndex'
+import { clearToggleSourceCache, getToggleSourceCacheCount } from '@/utils/data/toggleSourceCache'
 
 // 缓存大小上限预设（MB，0 = 不限制）
 const CACHE_LIMIT_OPTIONS = [
@@ -63,6 +64,8 @@ export default memo(() => {
   const [appCleaning, setAppCleaning] = useState(false)
   const [songlistCleaning, setSonglistCleaning] = useState(false)
   const [playlistIndexCleaning, setPlaylistIndexCleaning] = useState(false)
+  const [toggleCacheCount, setToggleCacheCount] = useState(0)
+  const [toggleCleaning, setToggleCleaning] = useState(false)
   const [urlCleaning, setUrlCleaning] = useState(false)
   const [lyricCleaning, setLyricCleaning] = useState(false)
   const [otherSourceCleaning, setOtherSourceCleaning] = useState(false)
@@ -94,11 +97,17 @@ export default memo(() => {
     })
   }
 
+  const refreshToggleCache = () => {
+    // 换源匹配缓存（原歌曲 → 换到的平台，见 utils/data/toggleSourceCache）
+    setToggleCacheCount(getToggleSourceCacheCount())
+  }
+
   const refreshAll = () => {
     refreshAppCache()
     refreshSonglistCache()
     refreshMetaCache()
     refreshPlaylistIndexCache()
+    refreshToggleCache()
   }
 
   const handleCleanAppCache = () => {
@@ -192,6 +201,30 @@ export default memo(() => {
       })
   }
 
+  /**
+   * 清空「换源匹配缓存」。
+   *
+   * 注意这只清「这首歌该去哪个平台」的匹配结果，**不动**歌单本身：
+   * 歌单记录里那份 `meta.toggleMusicInfo` 仍然保留（那是落雪原生的换源写回机制），
+   * 所以清完不会出现「本来能播的歌突然播不了」，只是下次会重新走一遍换源匹配。
+   */
+  const handleClearToggleCache = () => {
+    if (!toggleCacheCount) return
+    void confirmDialog({
+      message: '清空后下次播放这些歌会重新做一次换源匹配（歌单里的换源记录不受影响），是否继续？',
+      confirmButtonText: t('list_remove_tip_button'),
+    }).then((confirm) => {
+      if (!confirm) return
+      setToggleCleaning(true)
+      void clearToggleSourceCache()
+        .then(() => { toast(t('setting_other_cache_clear_success_tip')) })
+        .finally(() => {
+          refreshToggleCache()
+          setToggleCleaning(false)
+        })
+    })
+  }
+
   const handleSetCacheLimit = (value: number) => {
     updateSetting({ 'player.cacheLimit': value })
   }
@@ -200,6 +233,7 @@ export default memo(() => {
     refreshSonglistCache()
     refreshMetaCache()
     refreshPlaylistIndexCache()
+    refreshToggleCache()
   }, [])
 
   useEffect(() => {
@@ -262,6 +296,12 @@ export default memo(() => {
           action={t('setting__other_other_source_clear_btn')}
           disabled={otherSourceCleaning || !metaCache?.otherSourceKeys.length}
           onPress={handleClearOtherSourceCache}
+        />
+        <CacheRow
+          label={`换源匹配缓存：${toggleCacheCount} 首（记录换到了哪个平台，下次播放直接命中）`}
+          action="清空换源匹配缓存"
+          disabled={toggleCleaning || !toggleCacheCount}
+          onPress={handleClearToggleCache}
         />
       </View>
       <Text size={12} style={styles.limitTitle}>缓存大小上限（超出后自动清理最旧的缓存）</Text>

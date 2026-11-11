@@ -59,16 +59,46 @@ if (__DEV__) {
   console.error = (...args) => { remoteLog('error', ...args) }
 }
 
-if (__DEV__) {
+// —— 全局 JS 错误兜底（Release 也要装）——
+// 背景（2026-11-11 用户实测）：某些歌曲「匹配超时」后会出现闪退，之后那个歌单的
+// 歌曲全部卡在缓冲中、连封面都不再加载。前者是 Release 下 RN 把 fatal JS 错误
+// 直接交给 RCTFatal（进程被杀），后者是「封面暂停」这类一次性全局标志没被复位。
+// 我们的失败点集中在取链 / 换源这类**可重试**的异步链上，闪退一次代价极高，
+// 所以这里：① 记录错误（便于用户导出日志定位）；② 复位几个一次性全局标志，
+// 让界面还能继续用；③ 同一会话连续 fatal 超过 3 次才交回默认处理 —— 确实无法
+// 自愈的情况不能无限吞掉错误造成死循环。
+let fatalJsErrorCount = 0
+;(() => {
   const globalWithErrorUtils = global as typeof global & {
     ErrorUtils?: {
+      getGlobalHandler?: () => (error: Error, isFatal: boolean) => void
       setGlobalHandler: (handler: (error: Error, isFatal: boolean) => void) => void
     }
   }
-  globalWithErrorUtils.ErrorUtils?.setGlobalHandler((error, isFatal) => {
+  const errorUtils = globalWithErrorUtils.ErrorUtils
+  if (!errorUtils?.setGlobalHandler) return
+  const defaultHandler = errorUtils.getGlobalHandler?.() ?? null
+  errorUtils.setGlobalHandler((error, isFatal) => {
     console.error('###FATAL_DIAGNOSTIC###', isFatal, error?.stack ?? error?.message ?? error)
+    if (!isFatal) return
+    fatalJsErrorCount++
+    if (fatalJsErrorCount > 3) {
+      defaultHandler?.(error, isFatal)
+      return
+    }
+    // 复位「一次性全局标志」：不清掉的话界面会永久停在
+    // 「封面不加载 / 引擎事件被丢弃」的坏状态里，重启 App 才能恢复。
+    // 这里只用 global 上的入口，不 import 业务模块 —— 入口文件不能在这个阶段
+    // 把播放/取链那一大坨模块拉进来（会拖慢启动，也容易形成循环依赖）。
+    try {
+      global.lx.gettingUrlId = ''
+      const resetCoverPause = (global.lx as any).resetCoverLoadPause as undefined | (() => void)
+      resetCoverPause?.()
+    } catch (resetErr) {
+      console.warn('###FATAL_DIAGNOSTIC### reset transient state failed', resetErr)
+    }
   })
-}
+})()
 // --- END: CONSOLE LOG PATCH (v2) ---
 
 console.log('starting app...')

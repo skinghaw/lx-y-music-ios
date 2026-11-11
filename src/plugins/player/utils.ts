@@ -23,6 +23,7 @@ import {
 import { onUnifiedPlayerEvent } from './engine'
 import playerState from '@/store/player/state'
 import playerActions from '@/store/player/action'
+import { rememberPlayedQuality } from '@/core/player/playQualityMemory'
 // import { PlayerMusicInfo } from '@/store/modules/player/playInfo'
 
 
@@ -195,10 +196,17 @@ const playMusic = ((fn: (musicInfo: LX.Player.PlayMusic, url: string, time: numb
 })
 
 export const setResource = (musicInfo: LX.Player.PlayMusic, url: string, duration?: number, quality?: LX.Quality | null) => {
+  // 下载列表项（Download.ListItem）的 id 是「下载任务 id」，与播放/歌单里的歌曲 id 不同；
+  // 徽标比对的是歌曲 id，所以这里统一取内层的歌曲 id，否则这首歌的音质永远匹配不上，
+  // 徽标会一直退回「按设置算出来的档位」= 用户看到的「只显示锁定音质」。
+  const musicId = 'progress' in musicInfo ? musicInfo.metadata.musicInfo.id : musicInfo.id
   // 走 store action 而不是直接赋值：播放页徽标订阅了 playQualityChanged，
   // 直接写 state.quality 不广播 → 换源降级后徽标还显示原来那一档。
   // 带上歌曲 id：切歌瞬间徽标要能判断这份音质是不是当前这首歌的。
-  playerActions.setQuality(quality ?? null, musicInfo.id)
+  playerActions.setQuality(quality ?? null, musicId)
+  // 按歌曲 id 记住「实际播出来的档位」：切歌回来时徽标立刻有真值，
+  // 不用等这次取链完成才更新（见 core/player/playQualityMemory.ts）。
+  rememberPlayedQuality(musicId, quality ?? null)
   playMusic(musicInfo, url, duration ?? 0, quality)
   // 通知 controller「资源已经交给引擎了」。
   // 【为什么要这个通知】起播失败的看门狗原先只在引擎发来 loading / buffering 事件时启动，

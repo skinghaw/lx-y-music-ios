@@ -50,6 +50,8 @@ export const storageDataPrefix = {
   lyric: '@lyric__',
   musicUrl: '@music_url__',
   musicOtherSource: '@music_other_source__',
+  // 换源结果表（原歌曲 id → 换到的平台歌曲），见 utils/data/toggleSourceCache.ts
+  toggleSourceCache: '@toggle_source_cache_v1',
   playInfo: '@play_info',
 
   sync: '@sync_',

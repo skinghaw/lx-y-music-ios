@@ -33,17 +33,51 @@ const taskQueue: Array<() => void> = []
 let coverLoadPaused = false
 let coverLoadEpoch = 0
 const resumeListeners = new Set<() => void>()
+/**
+ * 暂停的**时间上界**兜底（2026-11-11 补）。
+ *
+ * 暂停是全局单例，靠列表的 onScrollEndDrag / onMomentumScrollEnd 解除。
+ * 只要有一条路径没走到（列表在滑动中被卸载、JS 异常打断了后续回调、
+ * 手势被系统抢走……），这个标志就会永久为 true —— 表现是「所有列表封面
+ * 再也不加载」，用户实测过「闪退之后连封面都卡掉了」正是这个现象。
+ * 所以任何一次暂停都带一个上限，到点无条件恢复。
+ */
+const COVER_PAUSE_MAX_MS = 2500
+let pauseGuardTimer: ReturnType<typeof setTimeout> | null = null
+
+const clearPauseGuard = () => {
+  if (pauseGuardTimer == null) return
+  clearTimeout(pauseGuardTimer)
+  pauseGuardTimer = null
+}
 
 export const setCoverLoadPaused = (paused: boolean) => {
   if (coverLoadPaused === paused) return
   coverLoadPaused = paused
-  if (paused) return
+  clearPauseGuard()
+  if (paused) {
+    pauseGuardTimer = setTimeout(() => {
+      pauseGuardTimer = null
+      if (!coverLoadPaused) return
+      coverLoadPaused = false
+      coverLoadEpoch++
+      for (const listener of resumeListeners) listener()
+    }, COVER_PAUSE_MAX_MS)
+    return
+  }
   coverLoadEpoch++
   // 恢复：让所有挂载中的行重新尝试（它们滚动期间拿不到封面）
   for (const listener of resumeListeners) listener()
 }
 
 export const isCoverLoadPaused = () => coverLoadPaused
+
+/**
+ * 全局应急出口：崩溃兜底（app.ts 的 ErrorUtils handler）用它把暂停状态清掉。
+ * 通过 global 暴露而不是让入口文件 import 本模块 —— 入口在这个阶段不能把
+ * 取链/封面这一整套依赖拉起来。
+ */
+;(global.lx as any).resetCoverLoadPause = () => { setCoverLoadPaused(false) }
 
 export const getCoverLoadEpoch = () => coverLoadEpoch
 

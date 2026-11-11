@@ -504,23 +504,44 @@ static BOOL LXClearDirectoryContents(NSString *directoryPath, NSError **error) {
 // 保证缓存出来的图与原来每次挂载重算 blurRadius 的结果观感一致，只是「算一次、落盘复用」。
 // 背景（动态背景 = 整屏封面 / 自定义背景图）是整屏大图，原先每次进入页面都要重新解码 + 模糊一遍，
 // 这几十毫秒里页面只有底色（浅色主题是纯白）= 进入页面「闪一下白色」。缓存后页面首帧直接画本地图。
-static UIImage *LXBlurredBackgroundImage(UIImage *inputImage, CGFloat radius) {
-  // 算法移植自 RN Libraries/Image/RCTImageBlurUtils.mm 的 RCTBlurredImageWithRadius
-  CGImageRef imageRef = inputImage.CGImage;
-  CGFloat imageScale = inputImage.scale;
-  UIImageOrientation imageOrientation = inputImage.imageOrientation;
+//
+// 2026-11-11 增强（用户需求：「模糊度滑块要真的能糊到看不出大头照，只留色调」）：
+//   ① 先在**工作分辨率**里做模糊（长边 512），出来的图本来就要被 resizeMode=cover 放大，
+//      放大本身又是一层平滑，观感更柔；同时内存从「原图两份整图缓冲」降到 1MB 级 ——
+//      3000×3000 的封面原本峰值约 280MB，是闪退的一个可疑来源；
+//   ② 模糊强度改成按**图像尺寸的比例**换算（sigma ∝ min(w,h)），同一个滑块值在不同
+//      分辨率、不同尺寸封面上观感一致，并且比原来按点数模糊强得多。
+static const CGFloat LXBlurWorkLongEdge = 512.0;
 
-  if (imageRef == NULL || CGImageGetWidth(imageRef) * CGImageGetHeight(imageRef) == 0) return inputImage;
+static UIImage *LXBlurredBackgroundImage(UIImage *inputImage, CGFloat radius) {
+  if (inputImage == nil || radius <= 0) return inputImage;
+
+  CGSize sourceSize = inputImage.size;
+  if (sourceSize.width < 1 || sourceSize.height < 1) return inputImage;
+
+  // —— ① 降采样到工作分辨率 ——
+  CGFloat longEdge = MAX(sourceSize.width, sourceSize.height);
+  CGFloat downScale = MIN(1.0, LXBlurWorkLongEdge / longEdge);
+  CGSize workSize = CGSizeMake(MAX(1.0, floor(sourceSize.width * downScale)),
+                               MAX(1.0, floor(sourceSize.height * downScale)));
+
+  UIGraphicsImageRendererFormat *workFormat = [UIGraphicsImageRendererFormat defaultFormat];
+  workFormat.scale = 1.0;   // 像素级工作，不再乘屏幕倍率
+  workFormat.opaque = NO;
+  UIGraphicsImageRenderer *workRenderer = [[UIGraphicsImageRenderer alloc] initWithSize:workSize format:workFormat];
+  UIImage *workImage = [workRenderer imageWithActions:^(UIGraphicsImageRendererContext *_Nonnull context) {
+    [inputImage drawInRect:CGRectMake(0, 0, workSize.width, workSize.height)];
+  }];
+
+  CGImageRef imageRef = workImage.CGImage;
+  if (imageRef == NULL || CGImageGetWidth(imageRef) == 0 || CGImageGetHeight(imageRef) == 0) return inputImage;
 
   // 转成 32 位带 alpha 位图，vImage 只接受这种格式
   if (CGImageGetBitsPerPixel(imageRef) != 32 || !((CGImageGetBitmapInfo(imageRef) & kCGBitmapAlphaInfoMask))) {
-    UIGraphicsImageRendererFormat *const rendererFormat = [UIGraphicsImageRendererFormat defaultFormat];
-    rendererFormat.scale = inputImage.scale;
-    UIGraphicsImageRenderer *const renderer = [[UIGraphicsImageRenderer alloc] initWithSize:inputImage.size
-                                                                                    format:rendererFormat];
-    imageRef = [renderer imageWithActions:^(UIGraphicsImageRendererContext *_Nonnull context) {
-                 [inputImage drawAtPoint:CGPointZero];
-               }].CGImage;
+    UIGraphicsImageRenderer *fixRenderer = [[UIGraphicsImageRenderer alloc] initWithSize:workSize format:workFormat];
+    imageRef = [fixRenderer imageWithActions:^(UIGraphicsImageRendererContext *_Nonnull context) {
+      [workImage drawInRect:CGRectMake(0, 0, workSize.width, workSize.height)];
+    }].CGImage;
     if (imageRef == NULL) return inputImage;
   }
 
@@ -537,8 +558,15 @@ static UIImage *LXBlurredBackgroundImage(UIImage *inputImage, CGFloat radius) {
     return inputImage;
   }
 
-  // 由高斯半径换算 box kernel 宽度（见 SVG spec 注释），与 RN 保持一致
-  uint32_t boxSize = floor((radius * imageScale * 3 * sqrt(2 * M_PI) / 4 + 0.5) / 2);
+  // —— ② 按图像尺寸比例换算模糊强度 ——
+  //    blur 设置是 0~100：0 = 不模糊（上面已早退），100 = 几乎只剩纯色块。
+  //    sigmaRatio 用 1.3 次幂：小值区间增长慢（保留一点壁纸的结构），大值区间迅速糊平。
+  CGFloat settingRatio = MIN(MAX(radius, 0.0), 100.0) / 100.0;
+  CGFloat sigmaRatio = 0.004 + 0.26 * pow(settingRatio, 1.3);
+  CGFloat minEdge = (CGFloat)MIN(buffer1.width, buffer1.height);
+  CGFloat sigma = MAX(1.0, sigmaRatio * minEdge);
+  // 由高斯半径换算 box kernel 宽度（见 SVG spec 注释），三次 box ≈ 一次高斯
+  uint32_t boxSize = (uint32_t)MAX(3.0, floor(sigma * 3.0 * sqrt(2.0 * M_PI) / 4.0 + 0.5));
   boxSize |= 1; // 保证为奇数
 
   vImage_Error tempBufferSize = vImageBoxConvolve_ARGB8888(
@@ -585,7 +613,7 @@ static UIImage *LXBlurredBackgroundImage(UIImage *inputImage, CGFloat radius) {
   }
   CGImageRef blurredRef = CGBitmapContextCreateImage(ctx);
   UIImage *outputImage = blurredRef
-      ? [UIImage imageWithCGImage:blurredRef scale:imageScale orientation:imageOrientation]
+      ? [UIImage imageWithCGImage:blurredRef scale:1.0 orientation:UIImageOrientationUp]
       : inputImage;
   if (blurredRef) CGImageRelease(blurredRef);
   CGContextRelease(ctx);
@@ -593,8 +621,9 @@ static UIImage *LXBlurredBackgroundImage(UIImage *inputImage, CGFloat radius) {
   return outputImage;
 }
 
-// 背景模糊图缓存路径：Caches/lx_bg_blur/v1_<地址哈希>_<半径>.jpg
-// 半径不同视为不同图；v1 用于将来改动算法时整体失效旧缓存。
+// 背景模糊图缓存路径：Caches/lx_bg_blur/v2_<地址哈希>_<半径>.jpg
+// 半径不同视为不同图；v2 = 2026-11-11 换成「降采样 + 尺寸比例高斯模糊」后的算法，
+// 旧 v1 图观感不对，trim 时会顺手清掉。
 static NSString *LXBlurredBackgroundCachePath(NSString *uri, CGFloat radius) {
   unsigned long long hash = 1469598103934665603ULL; // FNV-1a 64
   NSUInteger length = uri.length;
@@ -605,7 +634,7 @@ static NSString *LXBlurredBackgroundCachePath(NSString *uri, CGFloat radius) {
     hash ^= (unsigned long long)((ch >> 8) & 0xFF);
     hash *= 1099511628211ULL;
   }
-  NSString *name = [NSString stringWithFormat:@"v1_%016llx_%d.jpg", hash, (int)lround(radius)];
+  NSString *name = [NSString stringWithFormat:@"v2_%016llx_%d.jpg", hash, (int)lround(radius)];
   NSString *cacheRoot = LXCacheDirectories().firstObject;
   if (cacheRoot.length == 0) return nil;
   NSString *dir = [cacheRoot stringByAppendingPathComponent:@"lx_bg_blur"];
@@ -654,8 +683,15 @@ static void LXTrimBlurredBackgroundCache(NSString *cachePath, NSUInteger keepCou
 
   NSMutableArray<NSDictionary *> *files = [NSMutableArray array];
   for (NSString *name in names) {
-    if (![name hasPrefix:@"v1_"] || ![name hasSuffix:@".jpg"]) continue;
+    if (![name hasSuffix:@".jpg"]) continue;
     NSString *fullPath = [dir stringByAppendingPathComponent:name];
+    // 旧算法（v1）产出的模糊图直接删：算法换成「降采样 + 尺寸比例模糊」后，
+    // 旧图的模糊程度明显不一致，留着会在切歌时闪回旧观感。
+    if ([name hasPrefix:@"v1_"]) {
+      [fileManager removeItemAtPath:fullPath error:nil];
+      continue;
+    }
+    if (![name hasPrefix:@"v2_"]) continue;
     NSDictionary *attributes = [fileManager attributesOfItemAtPath:fullPath error:nil];
     if (attributes == nil) continue;
     [files addObject:@{

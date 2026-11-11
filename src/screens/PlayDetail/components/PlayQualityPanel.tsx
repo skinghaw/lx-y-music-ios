@@ -13,6 +13,7 @@ import { designRadius, designSpacing } from '@/theme/DesignTokens'
 import { QUALITY_RANK, getPlayQuality } from '@/core/music/utils'
 import { applyPlayQualityToCurrent } from '@/core/player/player'
 import { getQualityOverride, setQualityOverride } from '@/core/player/qualityOverride'
+import { getPlayedQuality } from '@/core/player/playQualityMemory'
 import { onOpenPlayPanel } from '@/core/player/playPanels'
 import { updateSetting } from '@/core/common'
 
@@ -84,9 +85,13 @@ export default memo(() => {
 
   const currentQuality = (() => {
     if (!musicInfo) return null
+    // 与播放页徽标同一套取值顺序：真实档位优先，避免面板高亮的档位
+    // 与徽标显示的不一致（用户实测「设置锁了哪一档就永远显示哪一档」）。
+    const actualQuality = (streamQuality.musicId === musicInfo.id ? streamQuality.quality : null) ??
+      getPlayedQuality(musicInfo.id)
+    if (actualQuality) return actualQuality
     const override = getQualityOverride(musicInfo.id)
     if (override) return override
-    if (streamQuality.musicId === musicInfo.id && streamQuality.quality) return streamQuality.quality
     if (musicInfo.source === 'local') return null
     try {
       return getPlayQuality(playQuality as LX.Quality, musicInfo as LX.Music.MusicInfoOnline)

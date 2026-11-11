@@ -1,5 +1,6 @@
 import { updateListMusics } from '@/core/list'
 import { getPlayHistory, savePlayHistory } from '@/utils/data'
+import { rememberToggleSource } from '@/utils/data/toggleSourceCache'
 import { getListMusicSync } from '@/utils/listManage'
 import listState from '@/store/list/state'
 import { log } from '@/utils/log'
@@ -34,6 +35,7 @@ const buildToggledInfo = (
 
 /**
  * 把换源结果写回「包含这首歌的所有歌单」与播放历史。
+ * 同时写进全局换源缓存表（跨歌单/跨入口命中，可在设置里清理）。
  * @returns 实际被写回的列表数量（0 表示这首歌不在任何歌单里，例如搜索结果直接播放）
  */
 export const writeBackToggleSource = async(
@@ -44,6 +46,12 @@ export const writeBackToggleSource = async(
   // 同一平台就不算「换源」（只是刷新了 URL）
   if (origin.source === toggled.source) return 0
   if (origin.id === toggled.id) return 0
+
+  // ⚠️ 先写全局缓存，再走「可能失败」的歌单写回：
+  // 搜索结果 / 排行榜里直接播放的歌不在任何歌单里，下面会返回 0，
+  // 但「这首歌该去哪个平台」这条信息仍然值得记住 —— 用户下次再点同一首
+  // 就能直接命中，不必重新搜一遍（用户 2026-11-11 明确要求）。
+  rememberToggleSource(origin, toggled)
 
   const key = `${origin.id}__${toggled.id}`
   if (written.has(key)) return 0
