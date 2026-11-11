@@ -397,7 +397,15 @@ const List = forwardRef<ListType, ListProps>(
     }, [activeIndex, visibleList, scrollToRowIndex])
 
     const handlePlay = (index: number) => {
-      void playList(listState.activeListId, index)
+      // ⚠️ 必须用「这一屏实际显示的歌单 id」，不能用全局 activeListId。
+      //
+      // 用户实测（2026-11-11）：分栏/覆盖层下直接点歌单里的歌没反应，得先点一下
+      // 那张歌单（把它变成激活列表）再点歌才行。原因就是这里读的是全局
+      // listState.activeListId —— 当前显示的是 A，全局激活的却是 B，于是
+      // `playList(B, index)` 会去 B 里取同下标的另一首，或者下标越界直接什么都不做。
+      // currentListIdRef 是 updateList() 真正加载的那张表，最贴近用户看到的这一屏。
+      const targetListId = currentListIdRef.current || listId || listState.activeListId
+      void playList(targetListId, index)
     }
 
     const handleUpdateSelectedList = (newList: LX.List.ListMusics) => {

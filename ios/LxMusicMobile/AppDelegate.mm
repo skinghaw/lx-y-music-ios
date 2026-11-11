@@ -458,6 +458,44 @@ static NSArray<NSString *> *LXCacheDirectories(void) {
   return paths;
 }
 
+// 「歌曲缓存」专用目录（2026-11-11 用户需求）。
+//
+// 用户要的是：只清**歌曲音频**缓存（高音质单曲动辄几十 MB，占空间），
+// 但**不要**清播放地址缓存 / 换源匹配表 / 歌词缓存 —— 那些是提速用的索引，
+// 体积很小，清掉只会让下次听歌重新匹配、变慢。
+//
+// 音频流由播放引擎落到 Caches 下的 TrackPlayer 目录（下面 LXShouldSkipManagedCacheEntry
+// 一直把它从「应用缓存」里排除，就是为了不误伤正在播放的流）。这里单独给一组入口。
+static NSArray<NSString *> *LXAudioCacheDirectories(void) {
+  NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+  NSString *cachePath = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+  if (cachePath.length) {
+    NSFileManager *fileManager = [NSFileManager defaultManager];
+    for (NSString *name in @[@"TrackPlayer", @"audio", @"music_cache"]) {
+      NSString *dir = [cachePath stringByAppendingPathComponent:name];
+      BOOL isDir = NO;
+      if ([fileManager fileExistsAtPath:dir isDirectory:&isDir] && isDir) [dirs addObject:dir];
+    }
+  }
+  return dirs;
+}
+
+// 与 LXDirectorySize 的区别：这里**统计全部内容**（不跳过 TrackPlayer）
+static unsigned long long LXAudioCacheSize(NSArray<NSString *> *dirs) {
+  NSFileManager *fileManager = [NSFileManager defaultManager];
+  unsigned long long total = 0;
+  for (NSString *dir in dirs) {
+    NSDirectoryEnumerator *enumerator = [fileManager enumeratorAtPath:dir];
+    for (NSString *itemPath in enumerator) {
+      NSString *fullPath = [dir stringByAppendingPathComponent:itemPath];
+      NSDictionary *attributes = [fileManager attributesOfItemAtPath:fullPath error:nil];
+      if (!attributes || [attributes[NSFileType] isEqualToString:NSFileTypeDirectory]) continue;
+      total += [attributes[NSFileSize] unsignedLongLongValue];
+    }
+  }
+  return total;
+}
+
 static BOOL LXShouldSkipManagedCacheEntry(NSString *relativePath) {
   if (!relativePath.length) return NO;
   return [relativePath isEqualToString:@"TrackPlayer"] || [relativePath hasPrefix:@"TrackPlayer/"];
@@ -511,6 +549,21 @@ static BOOL LXClearDirectoryContents(NSString *directoryPath, NSError **error) {
 //      3000×3000 的封面原本峰值约 280MB，是闪退的一个可疑来源；
 //   ② 模糊强度改成按**图像尺寸的比例**换算（sigma ∝ min(w,h)），同一个滑块值在不同
 //      分辨率、不同尺寸封面上观感一致，并且比原来按点数模糊强得多。
+// 模糊图生成必须串行（2026-11-11）。
+// 快速切歌时每首歌都会请求一张新的模糊背景，并发跑会同时持有「下载中的原图 +
+// 两份工作缓冲 + 解码后的 UIImage」，内存峰值叠得很高 —— 用户实测
+// 「切歌太快、频繁触发换源/换平台会闪退」，这是其中一个来源。
+// 串行后同一时刻只有一张在处理，排队的最坏情况也只是晚一点出图（有旧图兜底）。
+static dispatch_queue_t LXBlurredBackgroundQueue(void) {
+  static dispatch_queue_t queue;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    queue = dispatch_queue_create("com.lxmusic.bg_blur", DISPATCH_QUEUE_SERIAL);
+    dispatch_set_target_queue(queue, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+  });
+  return queue;
+}
+
 static const CGFloat LXBlurWorkLongEdge = 512.0;
 
 static UIImage *LXBlurredBackgroundImage(UIImage *inputImage, CGFloat radius) {
@@ -6427,6 +6480,28 @@ RCT_REMAP_METHOD(clearAppCache, clearAppCacheWithResolver:(RCTPromiseResolveBloc
   });
 }
 
+// 歌曲（音频流）缓存的占用大小。与 getAppCacheSize 是两套口径：
+// 后者统计除音频外的应用缓存，这里只统计音频目录。
+RCT_REMAP_METHOD(getAudioCacheSize, getAudioCacheSizeWithResolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    resolve(@((double)LXAudioCacheSize(LXAudioCacheDirectories())));
+  });
+}
+
+// 只清歌曲缓存：删音频目录内容，**不动** storage 里的播放地址 / 换源匹配 / 歌词缓存。
+RCT_REMAP_METHOD(clearAudioCache, clearAudioCacheWithResolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    NSError *error = nil;
+    for (NSString *dir in LXAudioCacheDirectories()) {
+      if (!LXClearDirectoryContents(dir, &error)) {
+        reject(@"clear_audio_cache_failed", error.localizedDescription ?: @"Failed to clear audio cache", error);
+        return;
+      }
+    }
+    resolve(nil);
+  });
+}
+
 // 按缓存大小上限对全部应用缓存（Caches + Tmp，排除 TrackPlayer 原生缓存目录）做
 // LRU 清理。iOS 上 RNTP 的 maxCacheSize 不生效，getAppCacheSize/clearAppCache 跳过
 // TrackPlayer（见 LXShouldSkipManagedCacheEntry），这里保持一致：只清理应用自身可
@@ -6950,7 +7025,7 @@ RCT_REMAP_METHOD(getBlurredPic,
     return;
   }
 
-  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+  dispatch_async(LXBlurredBackgroundQueue(), ^{
     NSString *cachePath = LXBlurredBackgroundCachePath(uri, radius);
     if (cachePath.length == 0) {
       resolve(nil);
@@ -7034,7 +7109,7 @@ RCT_REMAP_METHOD(getBgPicColor,
     return;
   }
 
-  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+  dispatch_async(LXBlurredBackgroundQueue(), ^{
     NSString *cachePath = LXBlurredBackgroundCachePath(uri, radius);
     if (cachePath.length == 0) {
       resolve(nil);

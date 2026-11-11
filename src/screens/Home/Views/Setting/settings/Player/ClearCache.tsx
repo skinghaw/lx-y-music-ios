@@ -10,7 +10,7 @@ import { useSettingValue } from '@/store/setting/hook'
 import { updateSetting } from '@/core/common'
 import { useI18n } from '@/lang'
 import Text from '@/components/common/Text'
-import { getAppCacheSize, clearAppCache, enforceCacheLimit } from '@/utils/nativeModules/cache'
+import { getAppCacheSize, clearAppCache, enforceCacheLimit, getAudioCacheSize, clearAudioCache } from '@/utils/nativeModules/cache'
 import { clearLyric, clearMusicUrl, clearOtherSource, getMetaCache } from '@/utils/data'
 import { clearSonglistDetailCache, getSonglistDetailCacheSummary } from '@/utils/data/songlistDetail'
 import { clearPlaylistIndexCache, getPlaylistIndexCacheSummary } from '@/utils/data/playlistIndex'
@@ -54,6 +54,8 @@ export default memo(() => {
   const t = useI18n()
   const cacheLimit = useSettingValue('player.cacheLimit')
   const [appCacheSize, setAppCacheSize] = useState<string | null>(null)
+  const [audioCacheBytes, setAudioCacheBytes] = useState<number | null>(null)
+  const [audioCleaning, setAudioCleaning] = useState(false)
   const [songlistCache, setSonglistCache] = useState<{ count: number, songCount: number, size: number } | null>(null)
   const [playlistIndexCache, setPlaylistIndexCache] = useState<{ count: number, playlistCount: number } | null>(null)
   const [metaCache, setMetaCache] = useState<{
@@ -75,6 +77,13 @@ export default memo(() => {
     // 播放器缓存、封面缓存等全部应用缓存，无需再叠加子目录统计。
     void getAppCacheSize().then((size) => {
       setAppCacheSize(sizeFormate(size))
+    })
+  }
+
+  const refreshAudioCache = () => {
+    // 歌曲（音频流）缓存：只统计播放引擎落盘的音频，不含 URL/换源/歌词
+    void getAudioCacheSize().then((size) => {
+      setAudioCacheBytes(size)
     })
   }
 
@@ -104,10 +113,36 @@ export default memo(() => {
 
   const refreshAll = () => {
     refreshAppCache()
+    refreshAudioCache()
     refreshSonglistCache()
     refreshMetaCache()
     refreshPlaylistIndexCache()
     refreshToggleCache()
+  }
+
+  /**
+   * 只清「歌曲缓存」（音频流）。
+   *
+   * 不动播放地址缓存、换源匹配表、歌词缓存 —— 那些是提速用的索引：
+   * 清掉之后下次听同一首又要重新取链/重新匹配，反而更慢。
+   * 用户 2026-11-11 明确要求这两个维度分开。
+   */
+  const handleClearAudioCache = () => {
+    if (!audioCacheBytes) return
+    void confirmDialog({
+      message: '只清歌曲（音频流）缓存：播放地址、换源匹配、歌词等提速数据会保留。是否继续？',
+      confirmButtonText: t('list_remove_tip_button'),
+    }).then((confirm) => {
+      if (!confirm) return
+      setAudioCleaning(true)
+      void clearAudioCache()
+        .then(() => { toast(t('setting_other_cache_clear_success_tip')) })
+        .finally(() => {
+          refreshAudioCache()
+          refreshAppCache()
+          setAudioCleaning(false)
+        })
+    })
   }
 
   const handleCleanAppCache = () => {
@@ -234,6 +269,7 @@ export default memo(() => {
     refreshMetaCache()
     refreshPlaylistIndexCache()
     refreshToggleCache()
+    refreshAudioCache()
   }, [])
 
   useEffect(() => {
@@ -249,6 +285,14 @@ export default memo(() => {
   return (
     <SubTitle title={t('setting__other_resource_cache')}>
       <View style={styles.list}>
+        <CacheRow
+          label={audioCacheBytes == null
+            ? t('setting_other_cache_getting')
+            : `歌曲缓存（音频流）：${sizeFormate(audioCacheBytes)} / 只清音频，URL、换源等提速数据保留`}
+          action="清空歌曲缓存"
+          disabled={audioCleaning || !audioCacheBytes}
+          onPress={handleClearAudioCache}
+        />
         <CacheRow
           label={appCacheSize == null
             ? t('setting_other_cache_getting')

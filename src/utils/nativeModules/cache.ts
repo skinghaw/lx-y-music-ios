@@ -14,6 +14,21 @@ export const clearAppCache = !CacheModule
   ? async(): Promise<void> => Promise.resolve()
   : (CacheModule.clearAppCache as () => Promise<void>)
 
+/**
+ * 歌曲（音频流）缓存：只统计/清理播放引擎落盘的音频数据。
+ *
+ * 与 getAppCacheSize/clearAppCache 的区别（2026-11-11 用户需求）：
+ * 那两项统计的是「除音频以外的应用缓存」（代码里一直跳过音频目录，避免误删正在播放的流）；
+ * 这两个只针对音频目录，清完**不影响**播放地址缓存、换源匹配表、歌词缓存这些提速数据。
+ */
+export const getAudioCacheSize = !CacheModule?.getAudioCacheSize
+  ? async(): Promise<number> => Promise.resolve(0)
+  : async(): Promise<number> => CacheModule.getAudioCacheSize().then((size: number) => Math.trunc(size))
+
+export const clearAudioCache = !CacheModule?.clearAudioCache
+  ? async(): Promise<void> => Promise.resolve()
+  : (CacheModule.clearAudioCache as () => Promise<void>)
+
 // 云盘播放缓存目录（位于 Caches，可被系统回收，不参与 iCloud 备份）。
 // 与 getWebDAVPrivateDirectory（Documents，用户手动下载）区分开。
 const cloudCacheDirs = [

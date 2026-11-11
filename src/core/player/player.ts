@@ -73,6 +73,8 @@ const createDelayNextTimeout = (delay: number) => {
 // 但也不能为 0：留一点时间让状态条刷新、避免连续失败的歌一瞬间连跳。
 // 取链失败不再直接跳歌（交给 controller 的失败链），只保留清理入口
 const { clearDelayNextTimeout } = createDelayNextTimeout(1500)
+// 起播序号：连点不同歌曲时只让最后一次真正下发到引擎（见 handlePlay 的说明）
+let playRequestSeq = 0
 const { addDelayNextTimeout: addLoadTimeout, clearDelayNextTimeout: clearLoadTimeout } = createDelayNextTimeout(100000)
 
 const createGettingUrlId = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
@@ -585,7 +587,15 @@ const handlePlay = async() => {
 
   if (!musicInfo) return
 
+  // —— 快速切歌的竞态闸（2026-11-11 用户实测「切歌太快会闪退」）——
+  // 每次起播都要先 await setStop()（原生停止 + 事件回环），这一步是异步的：
+  // 连点几首时会有多个 handlePlay 叠在一起，先后各发一次“停止 + 设资源”，
+  // 原生侧 AVPlayerItem 被反复替换/释放，是这类闪退的典型来源。
+  // 这里给每次起播编号，await 回来后如果已经不是最新一次就原地放弃，
+  // 保证同一时刻只有最后一次点击真正下发到引擎。
+  const playSeq = ++playRequestSeq
   await setStop()
+  if (playSeq !== playRequestSeq) return
   global.app_event.pause()
 
   clearDelayNextTimeout()
@@ -627,11 +637,17 @@ export const playListById = async(listId: string, id: string) => {
  */
 export const playList = async(listId: string, index: number) => {
   const prevListId = playerState.playInfo.playerListId
+  const listMusics = getList(listId)
+  const musicInfo = listMusics[index]
+  // ⚠️ 下标越界必须早退（对齐 playListById 的 `if (!musicInfo) return`）。
+  // 旧实现直接往下走：setPlayMusicInfo(listId, undefined) 会把「当前播放歌曲」
+  // 置成 undefined，接着播放页拿不到歌曲（进不去 / 一直缓冲），列表高亮也跟着错乱，
+  // 只有切到别的歌单点歌才会重新赋值恢复 —— 用户实测「同一个歌单要先点一下歌单再点歌」。
+  if (!musicInfo) return
   setPlayListId(listId)
-  const musicInfo = getList(listId)[index]
   const prevMaxTime = playerState.progress.maxPlayTime
   const restoreSeek = pendingRestoreSeek
-  const isRestoredTarget = musicInfo != null && restoreSeek != null && restoreSeek.key === createGettingUrlId(musicInfo)
+  const isRestoredTarget = restoreSeek != null && restoreSeek.key === createGettingUrlId(musicInfo)
   setPlayMusicInfo(listId, musicInfo)
   if (isRestoredTarget && restoreSeek.time > 0) {
     updatePlayProgress(restoreSeek.time, prevMaxTime)

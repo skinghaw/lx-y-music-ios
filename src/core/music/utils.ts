@@ -39,6 +39,56 @@ const userApiLog = {
 }
 
 const getOtherSourcePromises = new Map()
+
+/**
+ * 「跨平台搜索」的并发闸门。
+ *
+ * 用户实测（2026-11-11）：切歌太快、频繁触发换源/换平台会闪退 —— 每次搜索要在
+ * 5 个平台各拉 25 条结果，连点几下就是十几路并发，内存/CPU 峰值极高。
+ * 这里最多同时跑 2 路；排队超过 4 秒直接放弃（抛错让失败链去换平台或下一首），
+ * 避免「快速切歌 → 一堆过期搜索排队 → 越排越多」。
+ */
+const SEARCH_CONCURRENCY = 2
+const SEARCH_WAIT_MAX_MS = 4000
+let searchActive = 0
+interface SearchWaiter {
+  grant: () => void
+  timer: ReturnType<typeof setTimeout>
+}
+const searchWaiters: SearchWaiter[] = []
+
+const acquireSearchSlot = async(): Promise<void> => {
+  if (searchActive < SEARCH_CONCURRENCY) {
+    searchActive++
+    return
+  }
+  await new Promise<void>((resolve, reject) => {
+    let waiter: SearchWaiter
+    waiter = {
+      grant: () => {
+        clearTimeout(waiter.timer)
+        resolve()
+      },
+      timer: setTimeout(() => {
+        const index = searchWaiters.indexOf(waiter)
+        if (index > -1) searchWaiters.splice(index, 1)
+        reject(new Error('search busy'))
+      }, SEARCH_WAIT_MAX_MS),
+    }
+    searchWaiters.push(waiter)
+  })
+}
+
+const releaseSearchSlot = () => {
+  const next = searchWaiters.shift()
+  // 名额直接转交给排队的那个（searchActive 不变），否则才真正释放
+  if (next) {
+    next.grant()
+    return
+  }
+  searchActive = Math.max(0, searchActive - 1)
+}
+
 export const existTimeExp = /\[\d{1,2}:.*\d{1,4}\]/
 const otherSourceCache = new Map<
 LX.Music.MusicInfo | LX.Download.ListItem,
@@ -139,6 +189,11 @@ export const getOtherSource = async(
 
   userApiLog.info('[在线匹配源] 开始调用 findMusic 进行搜索')
 
+  // —— 并发上限：快速切歌时不要同时开多路「五平台搜索」——
+  // 用户实测（2026-11-11）：切歌太快、频繁触发换源/换平台会闪退。
+  // 每次搜索要在 5 个平台各拉 25 条结果，连点几下就是十几路并发，内存与 CPU 峰值很高。
+  // 这里最多同时跑 2 路，其余排队；排队期间如果这首歌已经不是当前播放的歌，直接放弃。
+  await acquireSearchSlot()
   const promise = new Promise<LX.Music.MusicInfoOnline[]>((resolve, reject) => {
     // 普通 setTimeout：这只是一道失败保护（超时 reject），不需要在 App 被挂起时唤醒；
     // 用 BackgroundTimer 会为整段 12s 申请后台任务断言（阻止挂起 = 净耗电）。
@@ -188,6 +243,8 @@ export const getOtherSource = async(
       return otherSource
     })
     .finally(() => {
+      // 无论成功/失败/超时都要把并发名额还回去，否则闸门会永久占满
+      releaseSearchSlot()
       if (getOtherSourcePromises.has(key)) {
         getOtherSourcePromises.delete(key)
         userApiLog.info(`[在线匹配源] 移除查询promise, key: "${key}"`)

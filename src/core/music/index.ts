@@ -96,9 +96,14 @@ export const getMusicUrl = async({
   }
 }
 
-// 取链并返回「链接 + 实际音质」，供播放器判断能否走原生 FLAC 高精度路径。
-// 参考 Q-1515/lx-music-mobile ios-adaptation：播放核心使用 getMusicUrlInfo，
-// 本项目的本地/WebDAV/汽水链路没有音质回传，故回退为请求时指定的音质（缺省 null）。
+// 取链并返回「链接 + 实际音质」，供播放器判断能否走原生 FLAC 高精度路径，
+// 以及播放页音质徽标显示「这首歌现在实际以什么档位在播」。
+//
+// ⚠️ 2026-11-11 修：旧实现是 `getMusicUrl()` 之后再 `quality: quality ?? null`——
+// 也就是把**请求时指定的档位**当成了实际档位。请求档位是 undefined 时直接给 null，
+// 于是 setResource 拿到的永远是 null / 设置值，播放页徽标只能退回「按设置算」，
+// 用户看到的就是「不管实际多少，永远显示设置里锁定那一档」。
+// 现在在线源直接走 resolveMusicUrl，它本来就返回 SDK 回传的真实档位。
 export const getMusicUrlInfo = async({
   musicInfo,
   quality,
@@ -112,6 +117,18 @@ export const getMusicUrlInfo = async({
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
   allowToggleSource?: boolean
 }): Promise<{ url: string, quality: LX.Quality | null }> => {
+  const isOnline = !('progress' in musicInfo) && musicInfo.source !== 'local' && musicInfo.source !== 'qs'
+  if (isOnline) {
+    const result = await resolveOnlineMusicUrl({
+      musicInfo,
+      quality,
+      isRefresh,
+      allowToggleSource: allowToggleSource ?? true,
+      onToggleSource: onToggleSource ?? (() => {}),
+    })
+    return { url: result.url, quality: result.quality ?? quality ?? null }
+  }
+  // 本地 / 下载 / 汽水链路没有音质回传，回退为请求时指定的音质
   const url = await getMusicUrl({ musicInfo, quality, isRefresh, onToggleSource, allowToggleSource })
   return { url, quality: quality ?? null }
 }
