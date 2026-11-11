@@ -7,6 +7,7 @@ import IsLandscapeStretch from './Theme/IsLandscapeStretch'
 import SonglistColumns from './Theme/SonglistColumns'
 import IsFontShadow from './Theme/IsFontShadow'
 import Blur from './Theme/Blur'
+import LyricBgOpacity from './Theme/LyricBgOpacity'
 import LiquidGlassToggle from './Theme/LiquidGlassToggle'
 import GlassOpacity from './Theme/GlassOpacity'
 import CustomBg from './Theme/CustomBg'
@@ -37,6 +38,8 @@ export default memo(() => {
       <CustomBg />
       <PicOpacity />
       <Blur />
+      {/* 「歌词底色」紧跟背景模糊度：两者都是「播放页壁纸怎么呈现」，放在一起更顺手 */}
+      <LyricBgOpacity />
       {/* 液态玻璃开关（仅 iOS 14~26.1，26.2+ 整行隐藏）：开 = vendored Metal 液态玻璃，关 = 系统磨砂 */}
       <LiquidGlassToggle />
       {showGlassOpacity && <GlassOpacity />}

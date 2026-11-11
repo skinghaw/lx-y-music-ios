@@ -219,6 +219,13 @@ declare global {
       'theme.cardOpacity': number
 
       /**
+       * 「歌词底色」（0~100）：播放页歌词区域盖在动态背景之上的一层底衬浓度。
+       * 颜色取当前主题的 c-content-background（深色主题偏黑、浅色主题偏白），
+       * 因此深浅主题下都能保证歌词与底色有足够对比。默认 30，0 = 不加底色。
+       */
+      'theme.lyricBgOpacity': number
+
+      /**
        * 「Tab 栏距离」（0~100）：首页展开态迷你播放器与底部 Tab 栏之间的间距。
        * 100 = 当前间距（手机 12pt / iPad 横屏 8pt），0 = 贴在 Tab 栏上；
        * 与字体大小无关（间距为固定 token）。

@@ -24,6 +24,7 @@ import { setSpText } from '@/utils/pixelRatio'
 import settingState from '@/store/setting/state'
 import playerState from '@/store/player/state'
 import { useWindowSize } from '@/utils/hooks'
+import { applyOpacity } from '@/utils/colorOpacity'
 import KaraokeLyric from '@/screens/PlayDetail/components/KaraokeLyric'
 import { useAppActive, usePlayDetailCovered } from '@/store/common/hook'
 // import { screenkeepAwake } from '@/utils/nativeModules/utils'
@@ -197,6 +198,15 @@ const LrcLine = memo(
 
 export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHeight?: number }) => {
   const lyricLines = useLrcSet()
+  // 「歌词底色」（设置 → 主题 → 歌词底色）：盖在动态背景之上的半透明底衬，
+  // 颜色跟随当前主题（c-content-background），只调浓度。封面偏亮/花色复杂时
+  // 歌词会被背景吃掉，加这一层就能保证对比度。默认 30，0 = 不盖。
+  const theme = useTheme()
+  const lyricBgOpacity = useSettingValue('theme.lyricBgOpacity')
+  const lyricBgColor = useMemo(
+    () => applyOpacity(theme['c-content-background'], lyricBgOpacity),
+    [theme, lyricBgOpacity],
+  )
   const { line } = useLrcPlay()
   // 逐字时间轴（与 lyricLines 同序）：第 i 项为第 i 行歌词的逐字数组；无逐字（纯 LRC）为 null。
   // 激活行据此走逐字卡拉OK渲染，否则退回整行高亮。
@@ -811,6 +821,9 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
 
   return (
     <View style={{ flex: 1, width: '100%' }} onLayout={handlePageLayout} collapsable={false}>
+      {/* 歌词底色：绝对铺满歌词页、置于列表之下；pointerEvents=none 不拦截歌词行的点击。
+          浓度 0 时颜色 alpha 为 0，等于不存在，不影响默认外观与性能。 */}
+      <View pointerEvents="none" style={[styles.lyricBg, { backgroundColor: lyricBgColor }]} />
       <FlatList
         // key 随歌词内容变化：强制重新挂载，使 initialNumToRender（整首行数）生效，
         // 首屏把每一行都渲染一次并完成实测（详见上方 lyricKey 注释）。
@@ -863,6 +876,13 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
 }
 
 const styles = createStyle({
+  lyricBg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
   line: {
     paddingTop: 12,
     paddingBottom: 12,

@@ -246,6 +246,11 @@ const defaultSetting: LX.AppSetting = {
   'theme.customBgPicPath': '',
   'theme.picOpacity': 76,
   'theme.subContainerOpacity': 50,
+  // 「歌词底色」（0~100）：播放页歌词区域盖在动态背景（模糊封面/自定义背景）之上的一层
+  // 主题色底衬，颜色取当前主题的 c-content-background，只调整浓度。
+  // 30 = 默认的轻底衬（既保留动态壁纸的观感，又让歌词在亮封面/花背景上看得清）；
+  // 0 = 完全不加（回到纯看壁纸的历史外观），100 = 完全盖住壁纸。
+  'theme.lyricBgOpacity': 30,
 }
 
 if (new Date().getMonth() < 2) {

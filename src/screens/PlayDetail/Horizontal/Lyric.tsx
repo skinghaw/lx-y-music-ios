@@ -17,6 +17,7 @@ import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useSafeAreaBottom, useStatusbarHeight, useAppActive, usePlayDetailCovered } from '@/store/common/hook'
 import { useWindowSize } from '@/utils/hooks'
+import { applyOpacity } from '@/utils/colorOpacity'
 import { AnimatedColorText } from '@/components/common/Text'
 import { setSpText } from '@/utils/pixelRatio'
 import settingState from '@/store/setting/state'
@@ -148,6 +149,14 @@ export default () => {
   const safeAreaBottom = useSafeAreaBottom()
   const statusBarHeight = useStatusbarHeight()
   const { height: winHeight } = useWindowSize()
+  // 「歌词底色」（设置 → 主题 → 歌词底色）：与竖屏同一套设置，横屏歌词区也盖上
+  // 同一层主题色底衬，避免同一个设置在横竖屏表现不一致。颜色取 c-content-background。
+  const theme = useTheme()
+  const lyricBgOpacity = useSettingValue('theme.lyricBgOpacity')
+  const lyricBgColor = useMemo(
+    () => applyOpacity(theme['c-content-background'], lyricBgOpacity),
+    [theme, lyricBgOpacity],
+  )
   const lyricLines = useLrcSet()
   const { line } = useLrcPlay()
   // 逐字时间轴（与 lyricLines 同序）：第 i 项为第 i 行歌词的逐字数组；无逐字（纯 LRC）为 null。
@@ -724,6 +733,8 @@ export default () => {
 
   return (
     <View style={[styles.container, { paddingBottom: safeAreaBottom }]} {...panResponder.panHandlers}>
+      {/* 歌词底色：铺满歌词面板、置于列表之下；不拦截点击/拖动手势 */}
+      <View pointerEvents="none" style={[styles.lyricBg, { backgroundColor: lyricBgColor }]} />
       <FlatList
         // key 随歌词内容变化：强制重新挂载，使 initialNumToRender（整首行数）在
         // “切歌 / 异步歌词到达”时也生效，首屏把每一行都渲染一次并完成实测（对齐竖屏）。
@@ -763,6 +774,13 @@ const styles = createStyle({
     flex: 1,
     paddingLeft: 20,
     paddingRight: 20,
+  },
+  lyricBg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
   line: {
     paddingTop: 12,
