@@ -128,6 +128,10 @@ const buildEngineSandbox = (mutatePatcher) => {
   patcher = patcher.slice(0, arrStart) + synthetic + patcher.slice(arrEnd + 3)
   patcher = patcher.replace("  await runStep('SwiftAudio seek patch', patchSwiftAudioSeek)\n", '')
   patcher = patcher.replace("  await runStep('TrackPlayer sound effect refresh', patchTrackPlayerSoundEffectRefresh)\n", '')
+  // 合成沙箱里只放 synthetic/RNTrackPlayer.swift，没有任何真实依赖文件：
+  // 所有「针对真实 RNTP 源码」的补丁步骤都必须在这里摘掉，否则会因 ENOENT 让
+  // 合成用例判定失败（本次新增「queue index 越界护栏」时踩到）。
+  patcher = patcher.replace("  await runStep('TrackPlayer queue index bounds guard', patchTrackPlayerQueueIndexGuard)\n", '')
   if (mutatePatcher) patcher = mutatePatcher(patcher)
   fs.writeFileSync(patcherPath, patcher)
   const filePath = path.join(dir, SYNTH_FILE)

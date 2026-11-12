@@ -1130,6 +1130,39 @@ const patchTrackPlayerSoundEffectRefresh = async() => {
   })
 }
 
+/**
+ * 修 RNTP 原生崩溃：`player.items[nextIndex]` 越界。
+ *
+ * 崩溃日志（2026-11-12，iPad15,7 / iOS 26.1，两份 .ips 栈完全一致）：
+ *   EXC_BREAKPOINT / SIGTRAP，faulting thread = com.apple.root.utility-qos
+ *   RNTrackPlayer.handleAudioPlayerQueueIndexChange(previousIndex:nextIndex:)
+ *   ← AudioPlayer.Event.emit ← _dispatch_call_block_and_release
+ *
+ * Swift 的数组下标越界是 `fatalError`（SIGTRAP），JS 侧 catch 不到，进程直接消失。
+ * 触发场景正是「缓冲中自动换源/换平台」：reset + 重新装载时队列被清空，
+ * 而 AudioPlayer 仍在 utility 队列上投递上一轮的 queueIndex 变更事件，
+ * nextIndex 指向已不存在的元素 → 越界。上游没做边界检查（同文件其它三处都有）。
+ *
+ * 这里补上与 `getTrack` / `updateMetadata` 一致的边界判断：越界只当「非直播流」，
+ * 不访问数组。事件本身照常发给 JS（nextTrack 保持原值，engine 侧本来就有
+ * `event.info?.track == null` 的保护），不改变上层语义。
+ */
+const patchTrackPlayerQueueIndexGuard = async() => {
+  const filePath = 'node_modules/react-native-track-player/ios/RNTrackPlayer/RNTrackPlayer.swift'
+
+  await patchFileByRegex({
+    filePath,
+    // 只改 `guard` 里那一次下标访问；不要把整个函数体重写，
+    // 以免和上面「音效刷新」补丁互相覆盖。
+    // 缩进写死（8/12 空格）而不是用 `$1`：patchFileByRegex 的幂等判断是
+    // `includes(replacement.trim())`，replacement 里若带 `$1` 字面量就永远不命中，
+    // 第二次 postinstall 会因「pattern 已不匹配」被判为补丁失败。
+    pattern: /        if let nextIndex = nextIndex \{\n            let track = player\.items\[nextIndex\]/,
+    replacement: `        if let nextIndex = nextIndex, nextIndex >= 0, nextIndex < player.items.count {
+            let track = player.items[nextIndex]`,
+  })
+}
+
 ;(async() => {
   // 每个补丁步骤都必须记录失败：依赖升级导致锚点漂移时，安装/CI 必须失败，
   // 而不是打一行 console.error 后继续（否则构建成功但原生能力悄悄缺失）。
@@ -1149,6 +1182,7 @@ const patchTrackPlayerSoundEffectRefresh = async() => {
   }
   await runStep('SwiftAudio seek patch', patchSwiftAudioSeek)
   await runStep('TrackPlayer sound effect refresh', patchTrackPlayerSoundEffectRefresh)
+  await runStep('TrackPlayer queue index bounds guard', patchTrackPlayerQueueIndexGuard)
   await runStep('Ensure LXEqualizerAudioMix.swift', () => ensureFileContent({
     filePath: 'node_modules/react-native-track-player/ios/RNTrackPlayer/LXEqualizerAudioMix.swift',
     content: equalizerAudioMixSwiftSource,
