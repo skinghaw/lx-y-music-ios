@@ -57,10 +57,11 @@ const MiniLyric = ({ onPress, style }: { onPress?: () => void, style?: any }) =>
     }
   }, [activeLine, lyricLines])
 
-  // 与播放页歌词共用「未播放歌词颜色」设置：主题灰 = 历史外观（相邻行 c-font-label）；
-  // 跟随壁纸 / 自定义 = 整块迷你歌词也换成同一色系，当前行满色、相邻行弱化。
+  // 与播放页歌词共用「未播放歌词颜色」设置：只影响相邻行（待唱 / 已唱），
+  // 当前这一句仍用主题色（与播放页一致，否则看不出播到哪儿）。
+  // 「主题灰」模式下 translationColor 就是 c-font-label，等于历史外观。
   const lyricColors = useLyricInactiveColors(pickMiniLyricThemeLyricColors)
-  const activeColor = lyricColors.activeColor ?? (theme.isDark ? theme['c-font'] : theme['c-primary'])
+  const activeColor = theme.isDark ? theme['c-font'] : theme['c-primary']
   const inactiveColor = lyricColors.translationColor
   const lineGap = isSmallWindow ? LINE_GAP_SMALL : LINE_GAP_NORMAL
   // 容器与行内样式用 useMemo 缓存，避免每次渲染生成新对象（对齐项目样式规范）。

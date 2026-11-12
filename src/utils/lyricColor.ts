@@ -23,6 +23,14 @@ export const LYRIC_COLOR_AUTO = 'auto'
 /** 主题自带的灰（历史外观） */
 export const LYRIC_COLOR_THEME = 'theme'
 
+/**
+ * 只管**非激活行**（还没唱到的、以及已经唱过的）的颜色。
+ *
+ * ⚠️ 不要在这里给激活行（正在播放的那一句）也指定颜色：
+ * 那一句必须保持原生的主题色高亮，并按逐字时间轴把主题色从前往后填满
+ * （卡拉OK 进度）。用户 2026-11-11 明确纠正过这一条 —— 调「歌词颜色」只应该
+ * 影响待唱/已唱的行，把当前句也染成所选颜色就看不出播到哪了。
+ */
 export interface LyricInactiveColors {
   /** 歌词正文（非激活行：未唱到 / 已唱过）颜色 */
   color: string
@@ -30,19 +38,6 @@ export interface LyricInactiveColors {
   translationColor: string
   /** 非激活行整行不透明度。主题灰沿用历史的 0.8；用户显式选的颜色按 0.92 呈现 */
   opacity: number
-  /**
-   * 激活行（当前唱到那行）的文字颜色。
-   *
-   * `null` = 沿用主题高亮（主题色 / 深色主题下的 `c-font`），也就是历史外观；
-   * 非 null = 用户选了具体配色或「跟随壁纸」，此时**整块歌词统一用同一色系**，
-   * 当前行只靠「更实 + 逐字进度」区分 —— 否则一半是所选颜色、一半还是主题色，
-   * 割裂感很强（用户 2026-11-11 反馈「只改半个歌词会很奇怪」）。
-   */
-  activeColor: string | null
-  /** 激活行翻译（仅 activeColor 非 null 时有意义） */
-  activeTranslationColor: string | null
-  /** 激活行里「还没唱到的那几个字」的颜色（逐字卡拉OK） */
-  activeWordColor: string | null
 }
 
 /** 自动模式在亮/暗壁纸上的两个端点色 */
@@ -54,10 +49,6 @@ const AUTO_LUMINANCE_THRESHOLD = 0.55
 const EXPLICIT_OPACITY = 0.92
 /** 非激活行的翻译相对正文的浓度 */
 const TRANSLATION_RATIO = 72
-/** 激活行翻译的浓度（激活行正文是满色，翻译要压一档） */
-const ACTIVE_TRANSLATION_RATIO = 62
-/** 激活行里「尚未唱到的字」相对正文的浓度：靠这一档做逐字卡拉OK进度 */
-const ACTIVE_WORD_RATIO = 42
 
 /**
  * 把任意常见写法的颜色解析成 RGB。
@@ -85,6 +76,22 @@ export const parseColorToRgb = (color: string | null | undefined): [number, numb
   }
 
   return null
+}
+
+/**
+ * 把「上层颜色按 topOpacity 盖在底层颜色上」的结果算出来。
+ *
+ * 用途：播放页的动态背景并不是原图，而是「封面图以 `theme.picOpacity`% 的浓度压在
+ * 页面底色（`c-content-background`）上」。深色主题里这张壁纸实际比原图更暗，
+ * 直接拿原图平均色判断明暗会偏向「亮底 → 深灰字」，压在暗化的壁纸上就容易糊。
+ */
+export const blendColors = (top: string, bottom: string, topOpacity: number): string => {
+  const a = parseColorToRgb(top)
+  const b = parseColorToRgb(bottom)
+  if (!a || !b) return top
+  const ratio = Math.min(Math.max(topOpacity, 0), 1)
+  const mix = (x: number, y: number) => Math.round(x * ratio + y * (1 - ratio))
+  return `rgb(${mix(a[0], b[0])}, ${mix(a[1], b[1])}, ${mix(a[2], b[2])})`
 }
 
 /**
@@ -156,19 +163,17 @@ export const resolveLyricInactiveColors = (
     color: themeColors.color,
     translationColor: themeColors.translationColor,
     opacity: 0.8,
-    activeColor: null,
-    activeTranslationColor: null,
-    activeWordColor: null,
   }
 
-  /** 整块歌词统一用 color：当前行 = 该色（更实），其它行 = 该色弱化 */
-  const buildUnified = (color: string): LyricInactiveColors => ({
+  /**
+   * 用选定颜色渲染非激活行。
+   * 翻译行同色压到 72%，正文按 0.92 呈现 —— 激活行不在这里处理，
+   * 它永远走主题色 + 逐字进度（见接口注释）。
+   */
+  const buildFromColor = (color: string): LyricInactiveColors => ({
     color,
     translationColor: applyOpacity(color, TRANSLATION_RATIO),
     opacity: EXPLICIT_OPACITY,
-    activeColor: color,
-    activeTranslationColor: applyOpacity(color, ACTIVE_TRANSLATION_RATIO),
-    activeWordColor: applyOpacity(color, ACTIVE_WORD_RATIO),
   })
 
   if (!value || value === LYRIC_COLOR_THEME) return themeFallback
@@ -177,10 +182,10 @@ export const resolveLyricInactiveColors = (
     const luminance = getColorLuminance(bgColor)
     // 壁纸平均色还没算出来（刚进页面 / 关闭动态背景）：先用主题灰，下一帧会跟着更新
     if (luminance == null) return themeFallback
-    return buildUnified(luminance >= AUTO_LUMINANCE_THRESHOLD ? AUTO_ON_LIGHT : AUTO_ON_DARK)
+    return buildFromColor(luminance >= AUTO_LUMINANCE_THRESHOLD ? AUTO_ON_LIGHT : AUTO_ON_DARK)
   }
 
   const custom = normalizeLyricColor(value)
   if (!custom) return themeFallback
-  return buildUnified(custom)
+  return buildFromColor(custom)
 }

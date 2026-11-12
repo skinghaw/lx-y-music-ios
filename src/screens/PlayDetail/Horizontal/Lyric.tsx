@@ -52,15 +52,11 @@ const LrcLine = memo(
     // 造成抖动且实测高度与累计偏移基准不一致、高亮行偏离中心。
     const words = wordsByIndex[lineNum] ?? null
 
-    // 与竖屏同一套规则：主题灰 = 历史外观；跟随壁纸/自定义 = 整块统一色系
+    // 与竖屏同一套规则：设置只管非激活行；当前句永远走主题色 + 逐字进度
     const colors = useMemo(() => {
-      if (!isActive) {
-        return ([inactive.color, inactive.translationColor, inactive.opacity] as const)
-      }
-      if (inactive.activeColor) {
-        return ([inactive.activeColor, inactive.activeTranslationColor ?? inactive.activeColor, 1] as const)
-      }
-      return ([theme['c-primary'], theme['c-primary-alpha-200'], 1] as const)
+      return isActive
+        ? ([theme['c-primary'], theme['c-primary-alpha-200'], 1] as const)
+        : ([inactive.color, inactive.translationColor, inactive.opacity] as const)
     }, [isActive, theme, inactive])
 
     const handleLayout = ({ nativeEvent }: LayoutChangeEvent) => {
@@ -94,7 +90,7 @@ const LrcLine = memo(
                 size={size}
                 isActive={isActive}
                 playedColor={colors[0]}
-                inactiveColor={isActive ? (inactive.activeWordColor ?? inactive.color) : inactive.color}
+                inactiveColor={theme['c-350']}
               />
               )
             : (

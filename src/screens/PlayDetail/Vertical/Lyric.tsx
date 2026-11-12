@@ -100,18 +100,13 @@ const LrcLine = memo(
     // 造成抖动且实测高度与累计偏移基准不一致、高亮行偏离中心。
     const words = wordsByIndex[lineNum] ?? null
 
-    // 颜色来自设置「未播放歌词颜色」：
-    //   · 主题灰 → 历史外观（灰字 + 主题色高亮当前行）；
-    //   · 跟随壁纸 / 自定义 → **整块歌词统一用同一色系**，当前行满色、其它行弱化，
-    //     靠明暗 + 逐字进度定位当前行，避免「一半新色一半主题色」的割裂感。
+    // 「未播放歌词颜色」只作用于**非激活行**（还没唱到的 + 已经唱过的）。
+    // 正在播放的那一句始终是原生逻辑：主题色高亮，按逐字时间轴从前往后填满
+    // （卡拉OK 进度）。千万不要把当前句也染成所选颜色 —— 那样看不出播到哪。
     const colors = useMemo(() => {
-      if (!isActive) {
-        return ([inactive.color, inactive.translationColor, inactive.opacity] as const)
-      }
-      if (inactive.activeColor) {
-        return ([inactive.activeColor, inactive.activeTranslationColor ?? inactive.activeColor, 1] as const)
-      }
-      return ([theme.isDark ? theme['c-font'] : theme['c-primary-font-active'], theme['c-primary-alpha-200'], 1] as const)
+      return isActive
+        ? ([theme.isDark ? theme['c-font'] : theme['c-primary-font-active'], theme['c-primary-alpha-200'], 1] as const)
+        : ([inactive.color, inactive.translationColor, inactive.opacity] as const)
     }, [isActive, theme, inactive])
 
     // 行布局（字号/字重/行高）与激活状态解耦：激活行仅靠颜色高亮，不再放大加粗。
@@ -149,7 +144,7 @@ const LrcLine = memo(
                 size={size}
                 isActive={isActive}
                 playedColor={colors[0]}
-                inactiveColor={isActive ? (inactive.activeWordColor ?? inactive.color) : inactive.color}
+                inactiveColor={theme['c-450']}
               />
               )
             : (
