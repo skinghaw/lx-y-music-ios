@@ -643,12 +643,40 @@ static UIImage *LXBlurredBackgroundImage(UIImage *inputImage, CGFloat radius) {
     free(tempBuffer);
     return inputImage;
   }
-  memcpy(buffer1.data, CFDataGetBytePtr(dataSource), bytes);
+  // ⚠️ 不能无脑 memcpy(bytes)：CGDataProvider 给出的数据长度并不保证等于
+  // rowBytes * height（行对齐填充、premultiplied/非预乘、某些源图的 provider 是
+  // 延迟解码的）。按 bytes 拷贝一旦超出实际长度就是堆越界读 —— 在真机上表现为
+  // 「换封面/切平台时偶发闪退」（EXC_BAD_ACCESS 或读到未映射页）。
+  // 这里先清零，再只拷贝真实可用的字节数；最坏情况是边缘一小条透明，不会崩。
+  CFIndex dataLength = CFDataGetLength(dataSource);
+  if (dataLength <= 0) {
+    CFRelease(dataSource);
+    free(buffer1.data);
+    free(buffer2.data);
+    free(tempBuffer);
+    return inputImage;
+  }
+  size_t copyBytes = MIN(bytes, (size_t)dataLength);
+  memset(buffer1.data, 0, bytes);
+  memcpy(buffer1.data, CFDataGetBytePtr(dataSource), copyBytes);
   CFRelease(dataSource);
 
-  vImageBoxConvolve_ARGB8888(&buffer1, &buffer2, tempBuffer, 0, 0, boxSize, boxSize, NULL, kvImageEdgeExtend);
-  vImageBoxConvolve_ARGB8888(&buffer2, &buffer1, tempBuffer, 0, 0, boxSize, boxSize, NULL, kvImageEdgeExtend);
-  vImageBoxConvolve_ARGB8888(&buffer1, &buffer2, tempBuffer, 0, 0, boxSize, boxSize, NULL, kvImageEdgeExtend);
+  // 三次 box ≈ 一次高斯。vImage 返回非 0 时目标 buffer 内容未定义，
+  // 直接画出去会是一张脏图（还可能因为后续 JPEG 编码读到未初始化内存而出问题），
+  // 统一退回原图，让 RN 侧的 blurRadius 兜底。
+  vImage_Error blurError = vImageBoxConvolve_ARGB8888(&buffer1, &buffer2, tempBuffer, 0, 0, boxSize, boxSize, NULL, kvImageEdgeExtend);
+  if (blurError == kvImageNoError) {
+    blurError = vImageBoxConvolve_ARGB8888(&buffer2, &buffer1, tempBuffer, 0, 0, boxSize, boxSize, NULL, kvImageEdgeExtend);
+  }
+  if (blurError == kvImageNoError) {
+    blurError = vImageBoxConvolve_ARGB8888(&buffer1, &buffer2, tempBuffer, 0, 0, boxSize, boxSize, NULL, kvImageEdgeExtend);
+  }
+  if (blurError != kvImageNoError) {
+    free(buffer1.data);
+    free(buffer2.data);
+    free(tempBuffer);
+    return inputImage;
+  }
 
   free(buffer2.data);
   free(tempBuffer);

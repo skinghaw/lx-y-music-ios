@@ -179,7 +179,21 @@ export const initUnifiedPlayerController = () => {
     guardLog(`看门狗启动（${guardPhase}，${waitMs}ms，已做步骤=${[...stepCounts.entries()].map(([k, v]) => `${k}x${v}`).join(',') || '无'}）`)
     guardTimeout = BackgroundTimer.setTimeout(() => {
       guardTimeout = null
-      handleGuardTick(waitMs)
+      // ⚠️ 定时器回调里抛出的异常**不会被任何 Promise 捕获**：在 Release 下会走
+      // RN 的 fatal 通道，连续几次之后进程直接被 RCTFatal 杀掉 —— 用户看到的就是
+      // 「缓冲中走到换平台那一步，App 直接没了」。失败链本身（排序表、i18n 文案、
+      // 取链同步段）任何一处意外抛错都不能升级成闪退，这里兜住并照常进入终态兜底。
+      try {
+        handleGuardTick(waitMs)
+      } catch (err: any) {
+        guardLog(`看门狗 tick 异常（按恢复失败处理）：${err?.message ?? err}`)
+        try {
+          stopAwaitingSound()
+          failoverToNext('guard-exception')
+        } catch (nextErr: any) {
+          guardLog(`终态兜底也失败：${nextErr?.message ?? nextErr}`)
+        }
+      }
     }, waitMs)
   }
 
@@ -266,12 +280,8 @@ export const initUnifiedPlayerController = () => {
     stepExtended = false
     guardLog(`${waitMs}ms 未出声，推进失败链`)
     guardPhase = 'start'
-    if (runFailoverStep()) {
-      armGuard()
-      return
-    }
-    stopAwaitingSound()
-    failoverToNext('stuck')
+    // 链走完 / 抛错都会落到终态兜底（画灰 + 下一首），见 advanceFailover 注释
+    advanceFailover('stuck')
   }
 
   /**
@@ -389,7 +399,7 @@ export const initUnifiedPlayerController = () => {
           // 不打标记时 setMusicUrl 会先试 meta.toggleMusicInfo 且 allowToggleSource=false，
           // 于是又拿回同一个放不出声的地址 —— 这一步等于空转，正是用户反馈的
           // 「该平台没音质就卡缓冲、换平台根本不发生」。
-          markForceToggle(info.id)
+          markForceToggle(info.id, isPlatform ? 'platform' : 'source')
           // 换平台要搜全部候选平台 + 取链，给足 30s，别让下一个 tick 打断
           stepWaitMs = 30000
           // force：闸门可能正压着这首歌（之前那次取链没 settle），不 force 会被挡掉
@@ -483,8 +493,41 @@ export const initUnifiedPlayerController = () => {
       // 新一轮：预算清空（单曲循环时下一首还是同一 id，不清会直接跳到终态）
       stepCounts.clear()
       stepExtended = false
-      void playNext(true)
+      // 定时器回调抛错 = 未捕获异常（Release 闪退），切歌本身出问题只记录
+      try {
+        void playNext(true)
+      } catch (err: any) {
+        guardLog(`兜底跳下一首异常：${err?.message ?? err}`)
+      }
     }, 1200)
+  }
+
+  /**
+   * 推进失败链；链已走完、或链自身抛错，都进入终态兜底（画灰 + 下一首）。
+   *
+   * 所有入口（引擎 error / 取链失败 / 看门狗到期）都必须经过这里。原因很直接：
+   * 这些入口都跑在「定时器回调」「引擎事件回调」这类**没有 Promise 接住异常**的
+   * 位置，一旦失败链内部（排序表、i18n 文案、取链同步段）抛错，Release 下就会
+   * 升级成 fatal JS error —— 连续几次后进程被 RCTFatal 杀掉。用户描述的现象正是
+   * 「缓冲中自动切平台时闪退，而且没走到画灰 / 下一首」。这里保证：
+   * 无论是「链走完」还是「链出错」，都一定能走到终态兜底。
+   */
+  const advanceFailover = (reason: string) => {
+    try {
+      if (runFailoverStep()) {
+        guardPhase = 'start'
+        armGuard()
+        return
+      }
+    } catch (err: any) {
+      guardLog(`失败链执行异常（按恢复失败处理）：${err?.message ?? err}`)
+    }
+    stopAwaitingSound()
+    try {
+      failoverToNext(reason)
+    } catch (err: any) {
+      guardLog(`终态兜底异常：${err?.message ?? err}`)
+    }
   }
 
   const resetRecoveryState = () => {
@@ -544,13 +587,7 @@ export const initUnifiedPlayerController = () => {
     // 引擎直接报错 → 立刻推进失败链（不必等看门狗到期）。
     // 链的顺序由「设置 → 播放设置 → 播放失败时处理策略」决定，
     // 默认为 降音质 → 刷新 URL → 换源 → 换平台 → 下一首（与上游阶梯一致）。
-    if (runFailoverStep()) {
-      guardPhase = 'start'
-      armGuard()
-      return
-    }
-    stopAwaitingSound()
-    failoverToNext('strategy-exhausted')
+    advanceFailover('strategy-exhausted')
   }
 
   /**
@@ -570,13 +607,7 @@ export const initUnifiedPlayerController = () => {
     clearSettleTimeout()
     ensureRecoveryScope(info.id)
     guardLog('取链失败，交给失败链')
-    if (runFailoverStep()) {
-      guardPhase = 'start'
-      armGuard()
-      return
-    }
-    stopAwaitingSound()
-    failoverToNext('fetch-failed')
+    advanceFailover('fetch-failed')
   }
   onUnifiedPlayerEvent(async(event) => {
     // 换源闸门：换源期间丢弃旧引擎事件（避免把上一首的收尾事件当成新歌的），但闸门

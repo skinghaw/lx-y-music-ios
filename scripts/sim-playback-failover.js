@@ -226,8 +226,10 @@ const counterExamples = () => {
   }), '取链可无限挂起')
 
   // C4：终态停在错误上（不跳歌）
+  // 缩进不参与语义判断：终态跳歌现在包在 try 里（定时器回调抛错会变成 Release 闪退），
+  // 这里按「删掉这一行调用」来模拟，而不是按固定的 6 空格缩进。
   check('C4 终态不跳歌', clone({
-    controller: realFiles.controller.replace(/\n {6}void playNext\(true\)\n/, '\n'),
+    controller: realFiles.controller.replace(/\n\s*void playNext\(true\)\n/, '\n'),
   }), '失败后停住，播放中断')
 
   // C5：音质默认改成「全部歌曲」

@@ -60,9 +60,28 @@ export const isNativeFlacPlayerAvailable = () => Platform.OS == 'ios' && isStrea
 
 const FLAC_QUALITIES = new Set<LX.Quality>(['flac', 'flac24bit', 'hires', 'master', 'atmos', 'atmos_plus'])
 
+/**
+ * URL 路径里明确是「非 FLAC 容器」的扩展名。
+ *
+ * 为什么要拦：`quality` 来自音源 SDK 回报的**实际档位**，而部分平台会把 flac 档位
+ * 映射到 m4a / mp3 容器（或 CDN 上带 .mp3 后缀）。把这种流送进原生 FLAC 解码器，
+ * 解码层拿到的是不认识的帧头 —— 那是 C 代码里的崩溃，不是可以 catch 的 JS 异常。
+ * 用户 2026-11-12 反馈的「缓冲中自动切平台时闪退」正好发生在这条路径上
+ * （换平台 → 新档位 → 引擎从 AVPlayer 切到原生 FLAC）。
+ * 无扩展名（大量 CDN 直链）保持原行为，不在这里猜。
+ */
+const NON_FLAC_EXTENSIONS = ['.mp3', '.m4a', '.aac', '.wav', '.ogg', '.ape', '.wma', '.m4b']
+
+const hasKnownNonFlacExtension = (url: string) => {
+  const path = url.split('?')[0].split('#')[0].toLowerCase()
+  return NON_FLAC_EXTENSIONS.some(ext => path.endsWith(ext))
+}
+
 export const shouldUseNativeFlacPlayer = async(_musicInfo: LX.Player.PlayMusic, _url: string, quality?: LX.Quality | null) => {
   if (!settingState.setting['player.useNativeFlacPlayer']) return false
-  return quality != null && FLAC_QUALITIES.has(quality)
+  if (quality == null || !FLAC_QUALITIES.has(quality)) return false
+  // 明确是别的容器：交给 AVPlayer（它什么都能放），别赌原生解码器
+  return !hasKnownNonFlacExtension(_url)
 }
 
 export const prefetchNativeFlacPlayback = async(musicInfo: LX.Player.PlayMusic, url: string, quality?: LX.Quality | null) => {

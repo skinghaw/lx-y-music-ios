@@ -28,7 +28,7 @@ import { checkIgnoringBatteryOptimization, checkNotificationPermission, debounce
 import { LIST_IDS } from '@/config/constant'
 import { getFailoverOrderMode, isFailoverSwitchEnabled, normalizeFailoverChain } from '@/config/playStrategy'
 import { setToggleOrderMode } from '@/core/music/toggleOrder'
-import { clearForceToggle, isForceToggle } from '@/core/music/toggleRequest'
+import { clearForceToggle, getForceToggleMode, isForceToggle } from '@/core/music/toggleRequest'
 import { writeBackToggleSource } from '@/core/music/toggleWriteBack'
 import { getCachedToggleSource } from '@/utils/data/toggleSourceCache'
 import { addListMusics, removeListMusics } from '@/core/list'
@@ -232,16 +232,18 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   // （switchSource=参与音源顺序，switchPlatform=平台优先级），见 toggleOrder.ts。
   const failoverChain = normalizeFailoverChain(settingState.setting['player.failoverChain'])
   const allowToggleSource = isFailoverSwitchEnabled(failoverChain)
-  // 取链层的换源不受「失败链游标」控制，用链里第一个换源步骤的模式作为默认排序依据
-  setToggleOrderMode(getFailoverOrderMode(failoverChain))
+  // 取链层的换源不受「失败链游标」控制，用链里第一个换源步骤的模式作为默认排序依据。
+  // 但**强制换源**（失败链的 switchSource / switchPlatform）会显式指定模式：
+  // 无脑覆盖会把「切换平台」重排成「参与音源顺序」，用户看到的换平台就名不副实。
+  const forceToggle = isForceToggle(musicInfo.id)
+  setToggleOrderMode(getForceToggleMode(musicInfo.id) ?? getFailoverOrderMode(failoverChain))
   // 本次取链实际换到的源（由 onToggleSource 回调给出）。取链成功后会写回歌单，
   // 下次播放就不必再从失败的平台重来一遍。
   let toggledTarget: LX.Music.MusicInfoOnline | null = null
 
   // 强制换源：兜底链要求「换平台」时，不能再用已记录的 toggleMusicInfo
   // （那条路 allowToggleSource=false，会拿回同一个放不出声的地址）。
-  // 见 core/music/toggleRequest.ts 的说明。
-  const forceToggle = isForceToggle(musicInfo.id)
+  // 见 core/music/toggleRequest.ts 的说明。（标记在上方已读取，见 forceToggle）
   const baseInfo = 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
   // 换源结果有两个来源：
   //   ① 这条歌单记录自己的 meta.toggleMusicInfo（落雪原生「手动换源」写的就是它）；

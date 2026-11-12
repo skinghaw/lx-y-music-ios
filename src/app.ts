@@ -65,8 +65,15 @@ if (__DEV__) {
 // 直接交给 RCTFatal（进程被杀），后者是「封面暂停」这类一次性全局标志没被复位。
 // 我们的失败点集中在取链 / 换源这类**可重试**的异步链上，闪退一次代价极高，
 // 所以这里：① 记录错误（便于用户导出日志定位）；② 复位几个一次性全局标志，
-// 让界面还能继续用；③ 同一会话连续 fatal 超过 3 次才交回默认处理 —— 确实无法
-// 自愈的情况不能无限吞掉错误造成死循环。
+// 让界面还能继续用；③ **永远不把 fatal 交回 RN 默认处理**。
+//
+// 为什么 ③ 必须是这样（2026-11-12 用户反馈「缓冲中自动策略切平台时闪退」）：
+// 旧实现在同一会话第 4 次 fatal 时调用 defaultHandler —— 那一步就是 RCTFatal，
+// 进程会被系统杀掉。而失败链的入口（看门狗 BackgroundTimer 回调、引擎事件回调）
+// 恰好都跑在「没有 Promise 接住异常」的位置，同一条坏歌反复触发就会稳定攒到第 4 次，
+// 表现就是「切平台切到某几首 → 直接闪退，连画灰/下一首都没走到」。
+// 现在改为：无论多少次都只记录 + 复位，异常本身由 controller 的 advanceFailover
+// 收口（链出错也一定进入终态兜底）；比闪退更重要的是让用户还能继续听下一首。
 let fatalJsErrorCount = 0
 ;(() => {
   const globalWithErrorUtils = global as typeof global & {
@@ -77,15 +84,10 @@ let fatalJsErrorCount = 0
   }
   const errorUtils = globalWithErrorUtils.ErrorUtils
   if (!errorUtils?.setGlobalHandler) return
-  const defaultHandler = errorUtils.getGlobalHandler?.() ?? null
   errorUtils.setGlobalHandler((error, isFatal) => {
-    console.error('###FATAL_DIAGNOSTIC###', isFatal, error?.stack ?? error?.message ?? error)
+    console.error('###FATAL_DIAGNOSTIC###', isFatal, fatalJsErrorCount + 1, error?.stack ?? error?.message ?? error)
     if (!isFatal) return
     fatalJsErrorCount++
-    if (fatalJsErrorCount > 3) {
-      defaultHandler?.(error, isFatal)
-      return
-    }
     // 复位「一次性全局标志」：不清掉的话界面会永久停在
     // 「封面不加载 / 引擎事件被丢弃」的坏状态里，重启 App 才能恢复。
     // 这里只用 global 上的入口，不 import 业务模块 —— 入口文件不能在这个阶段
