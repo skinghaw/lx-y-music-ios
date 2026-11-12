@@ -1157,7 +1157,8 @@ const patchTrackPlayerQueueIndexGuard = async() => {
     // 缩进写死（8/12 空格）而不是用 `$1`：patchFileByRegex 的幂等判断是
     // `includes(replacement.trim())`，replacement 里若带 `$1` 字面量就永远不命中，
     // 第二次 postinstall 会因「pattern 已不匹配」被判为补丁失败。
-    pattern: /        if let nextIndex = nextIndex \{\n            let track = player\.items\[nextIndex\]/,
+    // 空格用 \x20{n} 而不是字面量：ESLint 的 no-regex-spaces 会把连续空格判成 error。
+    pattern: /\x20{8}if let nextIndex = nextIndex \{\n\x20{12}let track = player\.items\[nextIndex\]/,
     replacement: `        if let nextIndex = nextIndex, nextIndex >= 0, nextIndex < player.items.count {
             let track = player.items[nextIndex]`,
   })
