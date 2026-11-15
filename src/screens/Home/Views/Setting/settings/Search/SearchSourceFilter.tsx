@@ -14,6 +14,8 @@ const SOURCE_LIST = [
   { id: 'wy', i18nKey: 'source_wy' },
   { id: 'mg', i18nKey: 'source_mg' },
   { id: 'bilibili', i18nKey: 'source_bilibili' },
+  // 汽水（qs）：只在搜索/换源里可选，平台入口（推荐页、榜单胶囊）仍按期下线
+  { id: 'qs', i18nKey: 'source_qs' },
   { id: 'all', i18nKey: 'source_all' },
 ]
 

@@ -99,11 +99,16 @@ export const searchMusic = async({ name, singer, source: s, limit = 25 }) => {
   const musicName = trimStr(name)
   const tasks = []
   const excludeSource = ['xm', 'git', 'bilibili']
-  for (const source of sources.sources) {
-    if (!sources[source.id].musicSearch || source.id == s || excludeSource.includes(source.id)) { continue }
+  // 参与「搜索 / 跨平台匹配」的源 = 平台入口枚举 + 汽水。
+  // 汽水不在 `sources.sources` 里（它的平台入口是用户主动下线的），但搜索和换源要能用，
+  // 见 store/search/music/state.ts 的说明；这里按 id 展开，避免把汽水加回入口枚举。
+  const searchSourceIds = sources.sources.map((item) => item.id)
+  if (sources.qs && sources.qs.musicSearch) searchSourceIds.push('qs')
+  for (const sourceId of searchSourceIds) {
+    if (!sources[sourceId]?.musicSearch || sourceId == s || excludeSource.includes(sourceId)) { continue }
     tasks.push(
       withSearchTimeout(
-        sources[source.id].musicSearch.search(`${musicName} ${singer || ''}`.trim(), 1, limit),
+        sources[sourceId].musicSearch.search(`${musicName} ${singer || ''}`.trim(), 1, limit),
       ),
     )
   }

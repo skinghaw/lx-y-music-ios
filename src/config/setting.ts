@@ -173,6 +173,14 @@ export const initSetting = async() => {
     }
   }
 
+  // 搜索平台新增汽水（qs）：老用户持久化的 `search.enabledSources` 里没有这个键，
+  // 而搜索页是用 `enabledSources[s]` 过滤的 —— 不补的话汽水永远不出现（用户 2026-11-15
+  // 要求「搜索里能选汽水」）。只在键缺失时补 true，尊重用户后来手动关掉的选择。
+  const enabledSources = updatedSetting.setting['search.enabledSources'] as Record<string, boolean> | undefined
+  if (enabledSources && typeof enabledSources == 'object' && enabledSources.qs === undefined) {
+    enabledSources.qs = true
+  }
+
   void saveData(storageDataPrefix.setting, updatedSetting.setting)
 
   return updatedSetting

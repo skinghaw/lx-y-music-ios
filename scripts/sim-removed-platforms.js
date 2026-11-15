@@ -36,6 +36,16 @@ const FILES = {
   defaults: 'src/config/defaultSetting.ts',
 }
 const REMOVED = ['git', 'qs']
+/**
+ * 只允许从「搜索平台清单 / 搜索默认勾选」里下线的平台。
+ *
+ * 2026-11-15 用户新增需求：「搜索里能选汽水、播放时平台也能选汽水」。
+ * 汽水（qs）因此**恢复成搜索可选平台**（`SearchSourceFilter` + `enabledSources` 默认值，
+ * 见 store/search/music/state.ts 的 EXTRA_SEARCH_SOURCES），但它仍不在平台入口枚举里
+ * —— 推荐页平台按钮、榜单/歌单胶囊、深链搜索白名单都继续按 2026-10-16 的要求下线。
+ * 所以这一组只保留 git。
+ */
+const REMOVED_FROM_SEARCH = ['git']
 // 枚举里必须保留的其它平台：防「一刀切」把别的平台也删掉
 const KEPT = ['kw', 'kg', 'tx', 'wy', 'mg', 'bilibili']
 
@@ -116,9 +126,9 @@ const checkAll = ({ sdk, searchFilter, songlistContent, deeplink, defaults }) =>
     violations.push({ rule: 'registry', where: FILES.sdk, detail: 'musicSdk 注册表里缺少 qs: qishui（老歌单里的汽水歌会取链失败）' })
   }
 
-  // ③ 搜索设置的平台清单
+  // ③ 搜索设置的平台清单（汽水已于 2026-11-15 按用户要求恢复，见 REMOVED_FROM_SEARCH）
   const searchCode = stripComments(searchFilter)
-  for (const id of REMOVED) {
+  for (const id of REMOVED_FROM_SEARCH) {
     if (new RegExp(`id:\\s*'${id}'`).test(searchCode)) {
       violations.push({ rule: 'search-list', where: FILES.searchFilter, detail: `启用搜索平台清单里仍有 ${id}` })
     }
@@ -144,7 +154,7 @@ const checkAll = ({ sdk, searchFilter, songlistContent, deeplink, defaults }) =>
   if (!enabled) {
     violations.push({ rule: 'search-default', where: FILES.defaults, detail: "找不到 'search.enabledSources' 默认值" })
   } else {
-    for (const id of REMOVED) {
+    for (const id of REMOVED_FROM_SEARCH) {
       if (new RegExp(`(^|[\\s,{])${id}:`).test(enabled[1])) {
         violations.push({ rule: 'search-default', where: FILES.defaults, detail: `搜索平台默认勾选里仍有 ${id}` })
       }
@@ -202,7 +212,7 @@ expectCaught('C6 去掉歌单页的已下线平台兜底', 'songlist-fallback', 
   songlistContent: v.songlistContent.replace('!songlistState.sources.includes(source)', 'false'),
 }))
 expectCaught('C7 把 git 加回搜索默认勾选', 'search-default', (v) => ({
-  defaults: v.defaults.replace('bilibili: true, all: true', 'bilibili: true, git: true, all: true'),
+  defaults: v.defaults.replace('qs: true, all: true', 'qs: true, git: true, all: true'),
 }))
 
 const violations = checkAll(REAL)
