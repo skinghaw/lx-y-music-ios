@@ -36,6 +36,8 @@ const FILES = {
   playSourcePanel: 'src/screens/PlayDetail/components/PlaySourcePanel.tsx',
   searchSourceFilter: 'src/screens/Home/Views/Setting/settings/Search/SearchSourceFilter.tsx',
   messages: 'src/lang/zh-cn.json',
+  toggleCache: 'src/utils/data/toggleSourceCache.ts',
+  playerCore: 'src/core/player/player.ts',
 }
 
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n')
@@ -115,6 +117,29 @@ const invariants = (files) => {
     reasons.push('关键词搜索失败后没有冷却（每次搜索都要重试全部候选，白等超时）')
   }
 
+  // G. 汽水不得进入「自动匹配 / 自动换源」候选（2026-11-16 真机回归）
+  //    汽水只有元信息、没有明文播放地址，被自动链选中后只能再走一遍跨平台匹配，
+  //    表现就是「卡在缓冲中来回换、不出声」。只允许出现在用户主动的入口：
+  //    搜索页页签、播放页换源面板列表。
+  const sdk = stripComments(files.sdkIndex)
+  const findMusicAt = sdk.indexOf('export const findMusic')
+  const filterAt = findMusicAt < 0 ? -1 : sdk.indexOf(".filter((item) => item?.source !== 'qs')", findMusicAt)
+  if (findMusicAt < 0 || filterAt < 0) {
+    reasons.push('findMusic 没有排除汽水候选（自动换源会挑到汽水 → 卡在缓冲中不切换）')
+  }
+
+  // H. 汽水不得被当成「换源成功」记录下来
+  const tcache = stripComments(files.toggleCache)
+  if (!/if \(toggled\.source === 'qs'\) return/.test(tcache)) {
+    reasons.push('toggleSourceCache 允许把汽水写成换源结果（之后每次取链都会命中它，卡缓冲）')
+  }
+  if (!/entry\.toggled\.source === 'qs'\) continue/.test(tcache)) {
+    reasons.push('toggleSourceCache 载入时没有丢弃旧的汽水记录（坏缓存会一直生效）')
+  }
+  if (!/metaToggle\?\.source === 'qs'/.test(stripComments(files.playerCore))) {
+    reasons.push('取链时没有忽略歌单里存着的「换到汽水」记录（会一直用汽水取链）')
+  }
+
   return reasons
 }
 
@@ -171,6 +196,14 @@ checkCase('老用户迁移漏了（升级后仍看不到汽水）', {
 checkCase('换源面板页签漏了 qs', {
   playSourcePanel: tamper(REAL.playSourcePanel, "'bilibili', 'qs']", "'bilibili']"),
 }, '平台页签顺序没有 qs')
+
+checkCase('自动换源不再排除汽水（回归：卡缓冲不切换）', {
+  sdkIndex: tamper(REAL.sdkIndex, ".filter((item) => item?.source !== 'qs')", ''),
+}, '自动换源会挑到汽水')
+
+checkCase('把汽水写成换源成功结果（回归：每次取链都命中坏缓存）', {
+  toggleCache: tamper(REAL.toggleCache, "  if (toggled.source === 'qs') return\n", ''),
+}, '允许把汽水写成换源结果')
 
 const missed = cases.filter(([, ok]) => !ok)
 

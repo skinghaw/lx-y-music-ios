@@ -136,7 +136,13 @@ export const searchMusic = async({ name, singer, source: s, limit = 25 }) => {
  */
 export const findMusic = async(musicInfo) => {
   const { name, singer, albumName, interval, source: s } = musicInfo
-  const lists = await searchMusic({ name, singer, source: s, limit: 25 })
+  // 汽水**不参与**这里的自动匹配（2026-11-16 回滚点）：
+  // findMusic 是「自动换源 / 换平台 / 失败兜底」挑候选的唯一入口，而汽水没有明文
+  // 播放地址（只有元数据 + 试听片段），它作为候选被选中后只能再走一遍跨平台匹配，
+  // 结果是「卡在缓冲中来回换」而不是出声。汽水只保留在用户主动的两个入口：
+  // 搜索页页签、播放页「换源」面板列表（那里是展示候选，不是自动决策）。
+  const lists = (await searchMusic({ name, singer, source: s, limit: 25 }))
+    .filter((item) => item?.source !== 'qs')
 
   const singersRxp = /、|&|;|；|\/|,|，|\|/
   const sortSingle = (singer) => singersRxp.test(singer)

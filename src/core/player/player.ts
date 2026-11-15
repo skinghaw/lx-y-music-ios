@@ -261,9 +261,17 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   if (cachedToggle) {
     guardLog(`换源缓存命中：${baseInfo.id} → ${cachedToggle.source}/${cachedToggle.id}`)
   }
+  // 歌单里可能已经存着「换到汽水」的旧记录（2026-11-15 那版自动匹配会挑到汽水，
+  // 并写回 meta）。汽水只给元信息、拿不到播放地址，用它取链只会卡在缓冲里，
+  // 所以这里直接忽略，回落到本源取链。
+  const metaToggle = baseInfo.meta.toggleMusicInfo
+  const safeMetaToggle = metaToggle?.source === 'qs' ? null : metaToggle
+  if (metaToggle && !safeMetaToggle) {
+    guardLog(`忽略本地记录的换源目标（汽水无播放地址）：${baseInfo.id}`)
+  }
   const toggleMusicInfo = forceToggle
     ? null
-    : (cachedToggle ?? baseInfo.meta.toggleMusicInfo ?? null)
+    : (cachedToggle ?? safeMetaToggle ?? null)
   const effectiveRefresh = isRefresh || forceToggle
 
   // 单曲音质覆盖（播放页点音质徽标切换）优先于全局设置：否则下一次刷新 URL
