@@ -286,6 +286,7 @@
   "player__getting_url": "歌曲链接获取中...",
   "player__getting_url_delay_retry": "服务器繁忙，{time} 秒后重试...",
   "player__get_url_timeout": "获取播放地址超时，正在尝试其他方式",
+  "player__local_file_missing": "本地文件不存在（可能已被移动或清理），不会用网络版本替代",
   "player__loading": "音乐加载中...",
   "player__no_available_source": "当前列表没有可播放的音源，已停止播放",
   "player__refresh_url": "URL 过期，正在刷新 URL...",

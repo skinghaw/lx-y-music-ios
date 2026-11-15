@@ -82,6 +82,8 @@ export const getMusicUrl = async({
   } else if (musicInfo.source == 'qs') {
     // 汽水音乐：本地无文件，走「其他源匹配」播放（用歌名+歌手在线搜索其他平台）
     // picUrl 传 null，强制跨平台匹配封面，避免汽水自身封面为空/不可用时卡在空图
+    // allowOnlineFallback：汽水**本来就没有本地文件**，联网匹配是它的唯一播放方式；
+    // 本地 / 下载源反之（默认 false），文件缺失时明确报错而不是偷偷换成网络版。
     return localPlay.getMusicUrl({
       target: {
         name: musicInfo.name,
@@ -90,6 +92,7 @@ export const getMusicUrl = async({
         picUrl: null,
       },
       isRefresh,
+      allowOnlineFallback: true,
     })
   } else {
     return getOnlineMusicUrl({ musicInfo, isRefresh, quality, onToggleSource, allowToggleSource })

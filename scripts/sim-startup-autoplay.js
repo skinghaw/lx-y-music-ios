@@ -50,15 +50,30 @@ const invariants = (files) => {
     reasons.push('defaultSetting 仍留着老键 player.autoPlayOnReturn（键没改干净）')
   }
 
-  // ② 老键只允许出现在一次性迁移里
+  // ② 老键只允许出现在注释里（作为历史说明），不得再参与任何运行时逻辑
   for (const key of ['defaultSetting', 'playInfo', 'playerSettings', 'component']) {
     if (/autoPlayOnReturn|auto_play_on_return/.test(stripComments(files[key]))) {
       reasons.push(`${FILES[key]} 仍引用老键/老文案（改名没改干净）`)
     }
   }
-  if (!/setting\['player\.autoPlayOnReturn'\]/.test(files.settingConfig) ||
-      !/setting\['player\.startupAutoPlay'\] = setting\['player\.autoPlayOnReturn'\]/.test(files.settingConfig)) {
-    reasons.push('setting.ts 没有把老键 player.autoPlayOnReturn 迁移到 player.startupAutoPlay（老用户开关丢失）')
+  // 2026-11-15 改：老键**不再继承**到 startupAutoPlay。
+  // 老键在上游从未接线（只有设置项、没有消费方），继承它等于替用户打开一个
+  // 他从没体验过的新行为 —— 用户实测「我没开自动播放，一启动就自己搜歌播起来了」。
+  if (/autoPlayOnReturn|auto_play_on_return/.test(stripComments(files.settingConfig))) {
+    reasons.push('setting.ts 仍读老键 player.autoPlayOnReturn（不应再参与运行时逻辑）')
+  }
+  if (/setting\['player\.startupAutoPlay'\] = setting\['player\.autoPlayOnReturn'\]/.test(files.settingConfig)) {
+    reasons.push('setting.ts 又把老键继承成启动自动播放（会替用户打开没开过的功能）')
+  }
+  if (!/setting\['player\.startupAutoPlay'\] = false/.test(files.settingConfig)) {
+    reasons.push('setting.ts 没有把 player.startupAutoPlay 明确落到 false（脏值/缺省会误判）')
+  }
+  if (!/player\.startupAutoPlay\.legacyReset/.test(files.settingConfig)) {
+    reasons.push('setting.ts 缺少一次性重置标记（历史误继承的 true 不会被纠正）')
+  }
+  // 必须严格比较 true：字符串 'false' 之类的真值不能当「开」
+  if (!/setting\['player\.startupAutoPlay'\] === true/.test(files.playInfo)) {
+    reasons.push('playInfo 的开关判断不是严格 === true（真值脏数据会被当成开启自动播放）')
   }
 
   // ③ 设置项与文案
@@ -81,9 +96,9 @@ const invariants = (files) => {
     reasons.push('zh-cn.json 仍留着老文案词条（已无引用）')
   }
 
-  // ④ playInfo：自动播放必须带「前提=有暂停中的歌」校验
+  // ④ playInfo：自动播放必须带「前提=有暂停中的歌」校验（开关判断为严格 === true）
   const autoplay = files.playInfo
-  if (!/if \(setting\['player\.startupAutoPlay'\]\) \{[\s\S]{0,500}?if \(playerState\.isPlay\) return[\s\S]{0,200}?if \(!playerState\.playMusicInfo\.musicInfo\) return[\s\S]{0,200}?play\(\)/.test(autoplay)) {
+  if (!/if \(setting\['player\.startupAutoPlay'\] === true\) \{[\s\S]{0,600}?if \(playerState\.isPlay\) return[\s\S]{0,200}?if \(!playerState\.playMusicInfo\.musicInfo\) return[\s\S]{0,300}?play\(\)/.test(autoplay)) {
     reasons.push('playInfo 的启动自动播放没有校验前提（有歌且暂停中才播）')
   }
   if (!/if \(!info\?\.listId \|\| info\.index < 0\) return/.test(autoplay)) {
@@ -140,16 +155,22 @@ checkCase('老键默认值复活（改名回退）', {
   defaultSetting: tamper(REAL.defaultSetting, "  'player.startupAutoPlay': false,", "  'player.autoPlayOnReturn': false,"),
 }, '仍留着老键')
 
-checkCase('去掉老键迁移（老用户开关丢失）', {
+checkCase('老键又被继承成启动自动播放（替用户打开没开过的功能）', {
   settingConfig: tamper(REAL.settingConfig,
-    "  if (setting && setting['player.startupAutoPlay'] === undefined && typeof setting['player.autoPlayOnReturn'] === 'boolean') {\n    setting['player.startupAutoPlay'] = setting['player.autoPlayOnReturn']\n  }\n",
-    ''),
-}, '没有把老键')
+    "  if (setting && setting['player.startupAutoPlay'] === undefined) {\n    setting['player.startupAutoPlay'] = false\n  }",
+    "  if (setting && setting['player.startupAutoPlay'] === undefined) {\n    setting['player.startupAutoPlay'] = setting['player.autoPlayOnReturn']\n  }"),
+}, '又把老键继承成')
+
+checkCase('开关判断退回真值判断（字符串 false 会被当成开）', {
+  playInfo: tamper(REAL.playInfo,
+    "if (setting['player.startupAutoPlay'] === true) {",
+    "if (setting['player.startupAutoPlay']) {"),
+}, '不是严格 === true')
 
 checkCase('自动播放退回无条件 setTimeout(play)（无歌/已在播也会播）', {
   playInfo: tamper(REAL.playInfo,
-    "  if (setting['player.startupAutoPlay']) {\n    setTimeout(() => {\n      if (playerState.isPlay) return\n      if (!playerState.playMusicInfo.musicInfo) return\n      play()\n    })\n  }",
-    "  if (setting['player.startupAutoPlay']) setTimeout(play)"),
+    "    setTimeout(() => {\n      if (playerState.isPlay) return\n      if (!playerState.playMusicInfo.musicInfo) return\n      console.log('###LXStartupAutoPlay### 用户开启了「启动软件自动播放」，恢复播放一次')\n      play()\n    })",
+    '    setTimeout(play)'),
 }, '没有校验前提')
 
 checkCase('设置项文案 key 漏改（UI 空白）', {

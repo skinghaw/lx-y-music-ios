@@ -30,7 +30,7 @@ import { getFailoverOrderMode, isFailoverSwitchEnabled, normalizeFailoverChain }
 import { setToggleOrderMode } from '@/core/music/toggleOrder'
 import { clearForceToggle, getForceToggleMode, isForceToggle } from '@/core/music/toggleRequest'
 import { writeBackToggleSource } from '@/core/music/toggleWriteBack'
-import { getCachedToggleSource } from '@/utils/data/toggleSourceCache'
+import { ensureToggleSourceCacheLoaded, getCachedToggleSource } from '@/utils/data/toggleSourceCache'
 import { addListMusics, removeListMusics } from '@/core/list'
 import { addDislikeInfo } from '@/core/dislikeList'
 import { getUnifiedPlaybackState } from '@/plugins/player/engine'
@@ -204,7 +204,10 @@ const delayRetry = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, i
   return new Promise<PlayUrlInfo | null>((resolve, reject) => {
     const time = getRandom(2, 6)
     setStatusText(global.i18n.t('player__getting_url_delay_retry', { time }))
-    const tiemout = setTimeout(() => {
+    // ⚠️ BackgroundTimer：被平台限流时这个延时重试经常发生在锁屏 / 切后台之后，
+    // 普通 setTimeout 会被 iOS 冻结 —— 重试永远不执行，这首歌（以及同平台的其它歌）
+    // 就一直卡在「缓冲中」，直到用户回到前台。延时很短（2~6s），不会长期占后台断言。
+    const tiemout = BackgroundTimer.setTimeout(() => {
       // isRetryed=true：这是最后一次机会，再被限流就交给失败链（换平台），不能继续等
       getMusicPlayUrl(musicInfo, isRefresh, true, quality).then((result) => {
         cancelDelayRetry = null
@@ -215,7 +218,7 @@ const delayRetry = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, i
       })
     }, time * 1000)
     cancelDelayRetry = () => {
-      clearTimeout(tiemout)
+      BackgroundTimer.clearTimeout(tiemout)
       cancelDelayRetry = null
       resolve(null)
     }
@@ -225,6 +228,10 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   // this.musicInfo.url = await getMusicPlayUrl(targetSong, type)
   setStatusText(global.i18n.t('player__getting_url'))
   addLoadTimeout()
+  // 冷启动后用户往往几秒内就点歌，而换源缓存是异步从磁盘读的：
+  // 不等预热完就判断「有没有换过源」，会得到「没有」→ 又去跨平台搜一遍。
+  // 用户实测「只有 App 内那一次缓存有效，重启后一样慢」就是这个竞态。
+  await ensureToggleSourceCacheLoaded()
 
   // const type = getPlayType(settingState.setting['player.isPlayHighQuality'], musicInfo)
   // 换源开关由「失败处理链」决定：链里只要有 switchSource / switchPlatform 任一步，
@@ -250,9 +257,13 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   //   ② 全局换源缓存表（跨歌单 / 跨入口命中，见 utils/data/toggleSourceCache）。
   // 缓存优先：它是「最近一次成功的换源结果」；meta 可能是很久以前写的，那个平台
   // 现在也放不出来了 —— 那时失败链会 forceToggle 再换一次并覆盖缓存。
+  const cachedToggle = forceToggle ? null : getCachedToggleSource(baseInfo.id, baseInfo.source)
+  if (cachedToggle) {
+    guardLog(`换源缓存命中：${baseInfo.id} → ${cachedToggle.source}/${cachedToggle.id}`)
+  }
   const toggleMusicInfo = forceToggle
     ? null
-    : (getCachedToggleSource(baseInfo.id, baseInfo.source) ?? baseInfo.meta.toggleMusicInfo ?? null)
+    : (cachedToggle ?? baseInfo.meta.toggleMusicInfo ?? null)
   const effectiveRefresh = isRefresh || forceToggle
 
   // 单曲音质覆盖（播放页点音质徽标切换）优先于全局设置：否则下一次刷新 URL

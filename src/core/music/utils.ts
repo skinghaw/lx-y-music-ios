@@ -90,10 +90,15 @@ const releaseSearchSlot = () => {
 }
 
 export const existTimeExp = /\[\d{1,2}:.*\d{1,4}\]/
-const otherSourceCache = new Map<
-LX.Music.MusicInfo | LX.Download.ListItem,
-LX.Music.MusicInfoOnline[]
->()
+/**
+ * 「这首歌搜到过哪些别的平台候选」的内存缓存。
+ *
+ * ⚠️ key 必须是**字符串**（`<source>_<id>` / `local_<id>`），不能用 `musicInfo` 对象：
+ * 同一个 id 在列表刷新 / 换源写回 / 歌单切换之后都是新对象，用对象做 key 永远命中不到
+ * —— 用户感知就是「同一首歌每次重新点都要再搜一遍五个平台，很慢」。
+ * 字符串 key 还能把「搜索结果页直接点播」和「歌单里点播」打通。
+ */
+const otherSourceCache = new Map<string, LX.Music.MusicInfoOnline[]>()
 
 const cleanFileName = (name: string): string => {
   if (!name) return name
@@ -144,12 +149,6 @@ export const getOtherSource = async(
   //   const cachedInfo = await getOtherSourceFromStore(musicInfo.id)
   //   if (cachedInfo.length) return cachedInfo
   // }
-  if (otherSourceCache.has(musicInfo)) {
-    userApiLog.info('[在线匹配源] 命中缓存 - 直接返回缓存结果')
-    const cachedResult = otherSourceCache.get(musicInfo)!
-    userApiLog.info(`[在线匹配源] 缓存结果数量: ${cachedResult.length}`)
-    return cachedResult
-  }
   let key: string
   let searchMusicInfo: {
     name: string
@@ -182,6 +181,12 @@ export const getOtherSource = async(
   userApiLog.info(`[在线匹配源] 搜索key: "${key}"`)
   userApiLog.info('[在线匹配源] 搜索参数:', JSON.stringify(searchMusicInfo, null, 2))
 
+  const cachedByKey = otherSourceCache.get(key)
+  if (cachedByKey) {
+    userApiLog.info(`[在线匹配源] 命中缓存 - 直接返回缓存结果（${cachedByKey.length} 个候选）`)
+    return cachedByKey
+  }
+
   if (getOtherSourcePromises.has(key)) {
     userApiLog.info('[在线匹配源] 已有相同查询在进行中，等待结果')
     return getOtherSourcePromises.get(key)
@@ -207,13 +212,17 @@ export const getOtherSource = async(
       .then((otherSource) => {
         userApiLog.info(`[在线匹配源] findMusic 返回结果，原始数量: ${otherSource.length}`)
 
-        if (otherSourceCache.size > 10) {
-          userApiLog.info('[在线匹配源] 缓存数量超过10，清空缓存')
-          otherSourceCache.clear()
+        // 上限从「10 条就整表清空」改成「60 条按插入顺序淘汰最旧」：
+        // 清空等于把刚刚搜过的歌全部作废，用户连着听几首再回到第一首就要重搜
+        // （就是「匹配有时快有时慢」的体感来源）。Map 保序，删头部即最旧。
+        while (otherSourceCache.size > 60) {
+          const oldest = otherSourceCache.keys().next().value
+          if (oldest == null) break
+          otherSourceCache.delete(oldest)
         }
 
         const source = otherSource.map(toNewMusicInfo) as LX.Music.MusicInfoOnline[]
-        otherSourceCache.set(musicInfo, source)
+        otherSourceCache.set(key, source)
 
         userApiLog.info('[在线匹配源] 搜索完成 ==========')
         userApiLog.info(`[在线匹配源] 最终找到结果: ${source.length} 个`)

@@ -1,6 +1,8 @@
 import { getData, saveData, removeData } from '@/plugins/storage'
 import { storageDataPrefix } from '@/config/constant'
 import { log } from '@/utils/log'
+import { AppState } from 'react-native'
+import BackgroundTimer from 'react-native-background-timer'
 
 /**
  * 「换源结果」全局缓存表（原歌曲 id → 换到的平台歌曲）。
@@ -43,7 +45,10 @@ const storageKey = storageDataPrefix.toggleSourceCache
 const cache = new Map<string, ToggleSourceEntry>()
 let loaded = false
 let loading: Promise<void> | null = null
-let flushTimer: ReturnType<typeof setTimeout> | null = null
+// ⚠️ 必须用 BackgroundTimer：普通 setTimeout 在 iOS 切后台后会被挂起，
+// 用户「换到源 → 立刻锁屏/切后台 → 杀 App」时那一笔就永远不落盘，
+// 下次启动等于没缓存（用户 2026-11-15 反馈「只有在 App 内这个缓存有效」）。
+let flushTimer: number | null = null
 
 const load = async() => {
   try {
@@ -53,6 +58,7 @@ const load = async() => {
       if (!entry?.toggled?.id) continue
       cache.set(key, entry)
     }
+    log.info(`[toggleSourceCache] 已载入 ${cache.size} 条换源记录`)
   } catch (err: any) {
     log.warn('[toggleSourceCache] 读取失败:', err?.message ?? err)
   }
@@ -67,17 +73,46 @@ export const initToggleSourceCache = (): void => {
   })
 }
 
+/**
+ * 等缓存预热完成（带超时）。
+ *
+ * 播放取链路径用它：冷启动后用户往往几秒内就点歌，而 `getData` 是异步的 ——
+ * 不 await 就会在「内存 Map 还是空的」时判定没命中，于是又把这首歌唱一遍跨平台搜索。
+ * 超时只是兜底（存储异常时不能把播放卡死），正常几毫秒。
+ */
+export const ensureToggleSourceCacheLoaded = async(timeoutMs = 1500): Promise<void> => {
+  if (loaded) return
+  initToggleSourceCache()
+  if (!loading) return
+  await Promise.race([
+    loading,
+    new Promise<void>((resolve) => { setTimeout(resolve, timeoutMs) }),
+  ])
+}
+
 const flush = () => {
-  flushTimer = null
+  if (flushTimer != null) {
+    BackgroundTimer.clearTimeout(flushTimer)
+    flushTimer = null
+  }
   const items: Record<string, ToggleSourceEntry> = {}
   for (const [key, entry] of cache) items[key] = entry
   void saveData(storageKey, { v: CACHE_VERSION, items } satisfies ToggleSourceCacheFile)
     .catch((err: any) => { log.warn('[toggleSourceCache] 落盘失败:', err?.message ?? err) })
 }
 
+/** 立即落盘（App 进后台 / 退出前调用，覆盖节流窗口内还没写的那一笔） */
+export const flushToggleSourceCacheNow = () => {
+  if (flushTimer == null) return
+  flush()
+}
+
 const scheduleFlush = () => {
   if (flushTimer != null) return
-  flushTimer = setTimeout(flush, FLUSH_DELAY)
+  // BackgroundTimer：切后台后依然会到期，保证「换源后立刻锁屏」也能写入磁盘
+  flushTimer = BackgroundTimer.setTimeout(() => {
+    flush()
+  }, FLUSH_DELAY)
 }
 
 /** 淘汰最旧条目，保证不超过上限 */
@@ -137,7 +172,7 @@ export const getToggleSourceCacheKeys = () => [...cache.keys()]
 export const clearToggleSourceCache = async() => {
   cache.clear()
   if (flushTimer != null) {
-    clearTimeout(flushTimer)
+    BackgroundTimer.clearTimeout(flushTimer)
     flushTimer = null
   }
   await removeData(storageKey).catch((err: any) => {
@@ -147,3 +182,11 @@ export const clearToggleSourceCache = async() => {
 
 // 模块加载即预热：播放路径是同步取值，等不了异步
 initToggleSourceCache()
+
+// 切后台 / 被系统挂起前，把节流窗口内还没写盘的换源结果立刻落盘。
+// iOS 后台会冻结 JS 定时器，光靠 scheduleFlush 的那 2 秒节流很可能永远等不到
+// —— 用户实测「换源后直接锁屏，下次启动这条缓存就没了」。
+AppState.addEventListener('change', (state) => {
+  if (state === 'active') return
+  flushToggleSourceCacheNow()
+})

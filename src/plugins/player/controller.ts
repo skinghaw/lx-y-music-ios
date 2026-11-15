@@ -13,7 +13,7 @@ import { savePlayInfo } from '@/utils/data'
 import { notePlayFailure, resetPlayFailureGuard, shouldStopAutoSkip } from '@/core/player/autoSkipGuard'
 import { getTargetPlayQuality } from '@/core/player/qualityOverride'
 import { markUnplayable, clearUnplayable } from '@/core/player/unplayable'
-import { forgetToggleSource } from '@/utils/data/toggleSourceCache'
+import { forgetToggleSource, flushToggleSourceCacheNow } from '@/utils/data/toggleSourceCache'
 import { isUserPaused } from '@/core/player/playIntent'
 import { setToggleOrderMode } from '@/core/music/toggleOrder'
 import { normalizeFailoverChain, type FailoverStep } from '@/config/playStrategy'
@@ -37,6 +37,9 @@ const STEP_STATUS_KEY: Record<FailoverStep, string> = {
 
 const handleExitApp = async(reason: string) => {
   global.lx.isPlayedStop = false
+  // 退出前把节流窗口内的换源结果落盘：否则「换源成功 → 立刻退出」这条记录丢掉，
+  // 下次启动又得重新跨平台搜索（用户 2026-11-15 反馈的「重启后缓存不生效」）。
+  try { flushToggleSourceCacheNow() } catch {}
   // 对齐上游 usePlaybackPersistence 的 beforeunload 兜底：退出前把当前进度落盘。
   // time 按开关取值（关闭「记住播放进度」存 0，下次从头播），与常规保存一致
   if (playerState.playMusicInfo.musicInfo && playerState.playMusicInfo.listId) {

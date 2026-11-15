@@ -124,12 +124,23 @@ export const initSetting = async() => {
     }
   }
 
-  // 老键迁移：player.autoPlayOnReturn（返回软件自动播放）→ player.startupAutoPlay
-  // （启动软件自动播放）。旧键在功能上从未接线（只有设置项、没有消费方），这里只把
-  // 用户当时的开关意图带过来，语义由新功能重新定义（见 core/init/player/playInfo.ts）。
-  if (setting && setting['player.startupAutoPlay'] === undefined && typeof setting['player.autoPlayOnReturn'] === 'boolean') {
-    setting['player.startupAutoPlay'] = setting['player.autoPlayOnReturn']
+  // 老键 player.autoPlayOnReturn（返回软件自动播放）**不再继承**到
+  // player.startupAutoPlay（启动软件自动播放）。
+  //
+  // 2026-11-15 用户反馈「启动 App 会自动搜索播放音乐，但我并没有开这个功能」。
+  // 原因就是这里的继承：老键在上游**从未接线**（只有设置项、没有任何消费方），
+  // 用户当年开的只是「切回前台时继续播」的意愿，而继承到新键后语义变成
+  // 「冷启动自动起播并取链」—— 等于凭空替用户打开了一个他没体验过、也不同意的新行为。
+  // 正确做法：老键丢弃，新键一律从默认 false 开始，由用户自己去设置里开。
+  if (setting && setting['player.startupAutoPlay'] === undefined) {
+    setting['player.startupAutoPlay'] = false
   }
+  // 一次性纠正已经踩过坑的存量用户：历史上被上面那段继承逻辑写成 true 的值，
+  // 在这里重置回 false（写标记防重复）。用户真想要可以自己在设置里再打开。
+  if (setting && setting['player.startupAutoPlay'] === true && setting['player.startupAutoPlay.legacyReset'] !== true) {
+    setting['player.startupAutoPlay'] = false
+  }
+  if (setting) setting['player.startupAutoPlay.legacyReset'] = true
 
   const updatedSetting = updateSetting(setting, true)
 

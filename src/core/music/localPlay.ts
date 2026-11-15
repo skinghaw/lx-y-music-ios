@@ -17,6 +17,7 @@ import bilibiliSdk from '@/utils/musicSdk/bilibili'
 import { existsFile, readFile } from '@/utils/fs'
 import { readPic, readLyric } from '@/utils/localMediaMetadata'
 import { buildLyricInfo } from './utils'
+import RNFS from 'react-native-fs'
 
 export interface LocalPlayTarget {
   name: string
@@ -50,6 +51,37 @@ const cleanName = (name: string): string => {
     .replace(/\s+/g, ' ')
     .trim()
   return cleaned || name
+}
+
+/**
+ * 解析本地音频的真实路径（含 iOS 沙盒容器 UUID 自愈）。
+ *
+ * 为什么需要：iOS 每次重装/升级 App 都会被分配新的容器 UUID，旧记录里的绝对路径
+ * （`/var/mobile/Containers/Data/Application/<UUID>/Documents/...`）从此失效。
+ * 旧实现直接 `existsFile(旧路径)` 得 false，然后**当作「本地没有这个文件」去联网搜歌**
+ * —— 用户看到的就是「我歌单里明明是 local，它却去网上搜了一首别的歌播出来」
+ * （2026-11-15 反馈）。
+ *
+ * 这里在直接命中失败时，把 `/Documents/` 之后的相对部分重接到**当前** Documents 根，
+ * 再试一次。命中则顺手把新路径返回给调用方（用于歌词/封面同路径读取）。
+ *
+ * @returns 可读取的路径；确认不存在时返回 null
+ */
+const resolveLocalFilePath = async(filePath?: string): Promise<string | null> => {
+  if (!filePath) return null
+  try {
+    if (await existsFile(filePath)) return filePath
+  } catch {}
+  const marker = '/Documents/'
+  const markerIndex = filePath.indexOf(marker)
+  if (markerIndex < 0) return null
+  const relative = filePath.slice(markerIndex + marker.length - 1)
+  const rebuilt = `${RNFS.DocumentDirectoryPath}${relative}`
+  if (rebuilt === filePath) return null
+  try {
+    if (await existsFile(rebuilt)) return rebuilt
+  } catch {}
+  return null
 }
 
 interface SongCandidate {
@@ -196,19 +228,34 @@ const getOnlineUrl = async(
 
 export const getMusicUrl = async({
   target,
-  isRefresh = false,
+  isRefresh: _isRefresh = false,
+  allowOnlineFallback = false,
 }: {
   target: LocalPlayTarget
   isRefresh?: boolean
+  /**
+   * 本地文件缺失时是否允许联网搜别的平台来播。
+   *
+   * 默认 false（**本地歌就只播本地**）：用户 2026-11-15 反馈「歌单里明明是 local，
+   * 却去网上搜了一首别的歌播出来」。本地歌的文件如果真丢了，正确行为是明确报错
+   * （交给失败链画灰 / 跳过），而不是悄悄用另一首同名歌替代 —— 那等于把用户
+   * 存在本地的版本换成了网络版，音质、时长、甚至是不是同一首都不可控。
+   * 只有「汽水」这类**本来就没有本地文件**的源才传 true。
+   */
+  allowOnlineFallback?: boolean
 }): Promise<string> => {
-  // 1. 本地文件（离线可用）
-  if (!isRefresh && target.filePath) {
-    try {
-      if (await existsFile(target.filePath)) return target.filePath
-    } catch {}
+  // 1. 本地文件（离线可用；含沙盒 UUID 变更后的路径自愈）。
+  //    刷新播放地址时同样优先本地文件：用户点「换源」不是要把本地歌换成网络流。
+  if (target.filePath) {
+    const resolved = await resolveLocalFilePath(target.filePath)
+    if (resolved) return resolved
+    if (!allowOnlineFallback) throw new Error(global.i18n.t('player__local_file_missing'))
+  } else if (!allowOnlineFallback) {
+    // 没有 filePath 又不是「汽水」这类纯在线源：没有可播的东西
+    throw new Error(global.i18n.t('player__local_file_missing'))
   }
 
-  // 2. 内置平台直连回退
+  // 2. 内置平台直连回退（仅纯在线源）
   const candidates = await searchCandidates(target.name, target.singer)
   return getOnlineUrl(target, candidates)
 }
@@ -235,11 +282,12 @@ export const getLyricInfo = async({
   target: LocalPlayTarget
   isRefresh?: boolean
 }): Promise<LX.Player.LyricInfo> => {
-  // 1. 离线来源：内嵌歌词 → 同名 .lrc
-  if (target.filePath) {
-    const embedded = await readLyric(target.filePath).catch(() => null)
+  // 1. 离线来源：内嵌歌词 → 同名 .lrc（路径同样走沙盒 UUID 自愈）
+  const localPath = await resolveLocalFilePath(target.filePath)
+  if (localPath) {
+    const embedded = await readLyric(localPath).catch(() => null)
     if (embedded) return buildLyricInfo({ lyric: embedded })
-    const sidecar = await readSidecarLyric(target.filePath)
+    const sidecar = await readSidecarLyric(localPath)
     if (sidecar) return buildLyricInfo({ lyric: sidecar })
   }
 
@@ -262,13 +310,12 @@ export const getPicUrl = async({
   target: LocalPlayTarget
   isRefresh?: boolean
 }): Promise<string> => {
-  // 1. 本地内嵌/sidecar 封面（优先本地文件，离线可用）
-  if (target.filePath) {
+  // 1. 本地内嵌/sidecar 封面（优先本地文件，离线可用；路径同样走沙盒 UUID 自愈）
+  const localPath = await resolveLocalFilePath(target.filePath)
+  if (localPath) {
     try {
-      if (await existsFile(target.filePath)) {
-        const picPath = await readPic(target.filePath).catch(() => null)
-        if (picPath) return picPath.startsWith('/') ? `file://${picPath}` : picPath
-      }
+      const picPath = await readPic(localPath).catch(() => null)
+      if (picPath) return picPath.startsWith('/') ? `file://${picPath}` : picPath
     } catch {}
   }
 
