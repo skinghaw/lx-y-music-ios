@@ -24,12 +24,23 @@ import { log } from '@/utils/log'
 
 const PC_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 const H5_UA = 'Luna/19.1.0 Android'
-const HOSTS = ['https://api.qishui.com', 'https://beta-luna.douyin.com']
-const PARAM_SETS = [
-  { search_method: 'input', channel: 'pc_web' },
-  { search_method: 'keyword', channel: 'pc_web' },
-  { search_method: 'input', channel: 'web' },
+/**
+ * 关键词搜索的候选组合：**只保留两个**（主域名 + 备用域名，同一套参数）。
+ *
+ * 为什么不把所有组合都试一遍：这个接口被风控时是「200 + 空 body」而不是报错，
+ * 如果每次搜索都串行试 9 个组合、每个 12s，一次聚合搜索会被它拖到近两分钟
+ * （汽水只是其中一栏）。这里只试 2 次、单次 4.5s，失败后进入冷却期直接返回空 ——
+ * 宁可汽水这一栏空着，也不能拖慢其它平台。
+ */
+const VARIANTS = [
+  { host: 'https://api.qishui.com', params: { search_method: 'input', channel: 'pc_web' } },
+  { host: 'https://beta-luna.douyin.com', params: { search_method: 'input', channel: 'pc_web' } },
 ]
+const SEARCH_TIMEOUT_MS = 4500
+/** 全部组合失败后的冷却时长：期间关键词搜索直接返回空，不再发请求 */
+const FAIL_COOLDOWN_MS = 90_000
+/** 冷却截止时间（模块级，搜索页/换源面板/列表弹窗共享） */
+let keywordCooldownUntil = 0
 const SEO_TRACK_HOST = 'https://beta-luna.douyin.com'
 
 /**
@@ -158,7 +169,7 @@ const fetchSeoTrack = async(trackId) => {
   try {
     const { body } = await httpFetch(
       `${SEO_TRACK_HOST}/luna/h5/seo_track?track_id=${encodeURIComponent(trackId)}&device_platform=web`,
-      { method: 'get', headers: { 'User-Agent': H5_UA }, timeout: 12000 },
+      { method: 'get', headers: { 'User-Agent': H5_UA }, timeout: 8000 },
     ).promise
     const payload = parseJsonBody(body)
     const track = payload?.seo_track?.track
@@ -176,7 +187,7 @@ const resolveShareTrackId = async(url) => {
     const { url: finalUrl, body } = await httpFetch(url, {
       method: 'get',
       headers: { 'User-Agent': H5_UA },
-      timeout: 12000,
+      timeout: 8000,
     }).promise
     return matchTrackId(finalUrl ?? '') || matchTrackId(typeof body === 'string' ? body : '')
   } catch {
@@ -200,7 +211,7 @@ const requestOnce = async(host, keyword, cursor, limit, params) => {
       Referer: 'https://www.qishui.com/',
       Accept: 'application/json, text/plain, */*',
     },
-    timeout: 12000,
+    timeout: SEARCH_TIMEOUT_MS,
   }).promise
   return { payload: parseJsonBody(body), statusCode, rawLength: typeof body === 'string' ? body.length : 0 }
 }
@@ -236,31 +247,40 @@ export default {
     // 汽水用不透明游标翻页；PC 网页版按 limit 递增，这里保持一致
     const cursor = String(Math.max(0, page - 1) * limit)
 
-    for (const host of HOSTS) {
-      for (const params of PARAM_SETS) {
-        try {
-          const { payload, statusCode, rawLength } = await requestOnce(host, keyword, cursor, limit, params)
-          const tracks = collectTracks(payload)
-          if (!tracks.length) {
-            // 200 + 空 body 是风控的典型表现（不是「真的没有结果」）：留一条日志便于真机排查
-            log.info(`[Qishui Search] ${host} ${params.search_method}/${params.channel} 无结果（status=${statusCode}，body=${rawLength}B）`)
-            continue
-          }
-          const list = tracks.map(toMusicInfo).filter(item => item.songmid && item.name)
-          if (!list.length) continue
-          this.page = page
-          this.total = list.length
-          this.allPage = page
-          log.info(`[Qishui Search] "${keyword}" 第 ${page} 页命中 ${list.length} 首（${host}）`)
-          return { list, allPage: page, limit, total: list.length, source: 'qs' }
-        } catch (err) {
-          log.warn(`[Qishui Search] ${host} 请求失败: ${err?.message ?? err}`)
+    // 冷却期内不发请求：上一轮已经确认这个网络环境下拿不到关键词结果，
+    // 90 秒内重复探测只会让每次搜索都白等两个超时。
+    if (Date.now() < keywordCooldownUntil) {
+      log.info(`[Qishui Search] 冷却中（${Math.ceil((keywordCooldownUntil - Date.now()) / 1000)}s），关键词搜索跳过`)
+      this.page = page
+      this.total = 0
+      this.allPage = 0
+      return { list: [], allPage: 0, limit, total: 0, source: 'qs' }
+    }
+
+    for (const variant of VARIANTS) {
+      try {
+        const { payload, statusCode, rawLength } = await requestOnce(variant.host, keyword, cursor, limit, variant.params)
+        const tracks = collectTracks(payload)
+        if (!tracks.length) {
+          // 200 + 空 body 是风控的典型表现（不是「真的没有结果」）：留一条日志便于真机排查
+          log.info(`[Qishui Search] ${variant.host} ${variant.params.search_method}/${variant.params.channel} 无结果（status=${statusCode}，body=${rawLength}B）`)
+          continue
         }
+        const list = tracks.map(toMusicInfo).filter(item => item.songmid && item.name)
+        if (!list.length) continue
+        this.page = page
+        this.total = list.length
+        this.allPage = page
+        log.info(`[Qishui Search] "${keyword}" 第 ${page} 页命中 ${list.length} 首（${variant.host}）`)
+        return { list, allPage: page, limit, total: list.length, source: 'qs' }
+      } catch (err) {
+        log.warn(`[Qishui Search] ${variant.host} 请求失败: ${err?.message ?? err}`)
       }
     }
 
     // 全部候选都失败：返回空而不是 reject —— 聚合搜索里汽水只是其中一栏，
-    // 不能因为它拿不到数据就把整页搜索标成失败。
+    // 不能因为它拿不到数据就把整页搜索标成失败。同时进入冷却，避免每次都白等。
+    keywordCooldownUntil = Date.now() + FAIL_COOLDOWN_MS
     this.page = page
     this.total = 0
     this.allPage = 0

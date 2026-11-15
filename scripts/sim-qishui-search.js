@@ -106,6 +106,15 @@ const invariants = (files) => {
     reasons.push('qishui/search.js 缺汽水分享短链解析')
   }
 
+  // F. 不能拖慢其它平台：候选组合有上限、失败后进冷却
+  const variantCount = (files.qishuiSearch.match(/\{ host: 'https:\/\//g) ?? []).length
+  if (variantCount === 0 || variantCount > 2) {
+    reasons.push(`关键词搜索候选组合数量异常（${variantCount} 个）：风控时会把一次聚合搜索拖到几十秒，最多 2 个`)
+  }
+  if (!/keywordCooldownUntil/.test(files.qishuiSearch)) {
+    reasons.push('关键词搜索失败后没有冷却（每次搜索都要重试全部候选，白等超时）')
+  }
+
   return reasons
 }
 
