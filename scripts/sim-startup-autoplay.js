@@ -30,6 +30,9 @@ const FILES = {
   playerSettings: 'src/screens/Home/Views/Setting/settings/Player/index.tsx',
   component: 'src/screens/Home/Views/Setting/settings/Player/IsAutoPlayOnStartup.tsx',
   messages: 'src/lang/zh-cn.json',
+  trackPlayerCore: 'src/plugins/player/trackPlayerCore.ts',
+  controller: 'src/plugins/player/controller.ts',
+  playerCore: 'src/core/player/player.ts',
 }
 
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n')
@@ -105,12 +108,34 @@ const invariants = (files) => {
     reasons.push('playInfo 丢了「没有可恢复的歌就直接返回」（无歌也会走自动播放）')
   }
 
+  // ⑤ 2026-11-16 真机回归：只判断开关还不够 —— 启动恢复会把 2 秒静音占位轨装进引擎，
+  //    RNTP 的 playWhenReady 默认为 true，`skip()` 之后占位轨自己走起来，2 秒后发
+  //    `ended`，被当成「这首歌播完」→ playNext(true) → 自动取链播下一首。
+  //    三道闸必须同时在：占位轨装载后立刻暂停、播完事件不接下一首、开关关闭时根本不动引擎。
+  const core = stripComments(files.trackPlayerCore)
+  const initTrackAt = core.indexOf('export const initTrackInfo')
+  const initTrackBody = initTrackAt < 0 ? '' : core.slice(initTrackAt, initTrackAt + 1200)
+  if (!/TrackPlayer\.skip\(/.test(initTrackBody) || !/TrackPlayer\.pause\(\)/.test(initTrackBody)) {
+    reasons.push('initTrackInfo 装载占位轨后没有显式 pause（占位轨会自动走完并触发「播完接下一首」）')
+  }
+  if (!/playerTrackId = ''/.test(initTrackBody)) {
+    reasons.push('initTrackInfo 没有清空 playerTrackId（占位轨会被当成真实曲目）')
+  }
+
+  const endedCase = stripComments(files.controller)
+  if (!/case 'ended'/.test(endedCase) || !/isTempTrack\(/.test(endedCase)) {
+    reasons.push("controller 的 'ended' 没有拦截占位轨（静音轨播完会 playNext 到真实歌曲）")
+  }
+
+  const playerCore = stripComments(files.playerCore)
+  const restoreAt = playerCore.indexOf('const handleRestorePlay')
+  const restoreBody = restoreAt < 0 ? '' : playerCore.slice(restoreAt, restoreAt + 2600)
+  if (!/settingState\.setting\['player\.startupAutoPlay'\] === true[\s\S]{0,200}?initTrackInfo\(/.test(restoreBody)) {
+    reasons.push('启动恢复无条件装载引擎轨道（开关关闭时也会把占位轨塞进引擎）')
+  }
+
   return reasons
 }
-
-// ---------------------------------------------------------------------------
-// 行为模型：1:1 复刻 playInfo 的启动分支
-// ---------------------------------------------------------------------------
 const startupModel = ({ settingOn, restoredSong, isPlaying }) => {
   let playCalls = 0
   const restored = restoredSong && settingOn
@@ -176,6 +201,20 @@ checkCase('自动播放退回无条件 setTimeout(play)（无歌/已在播也会
 checkCase('设置项文案 key 漏改（UI 空白）', {
   component: tamper(REAL.component, "t('setting_player_auto_play_on_startup_tip')", "t('setting_player_auto_play_on_return_tip')"),
 }, '文案 key 未改名')
+
+checkCase('占位轨装载后不暂停（回归：打开 App 自己播下一首）', {
+  trackPlayerCore: tamper(REAL.trackPlayerCore, '  await TrackPlayer.pause().catch(() => {})\n', ''),
+}, '没有显式 pause')
+
+checkCase('播完事件不拦占位轨（静音轨走完就 playNext）', {
+  controller: tamper(REAL.controller, "if (!endedTrackId || isTempTrack(endedTrackId)) {", 'if (false) {'),
+}, "没有拦截占位轨")
+
+checkCase('启动恢复无条件装载引擎轨道（开关关闭也动引擎）', {
+  playerCore: tamper(REAL.playerCore,
+    "if (settingState.setting['player.startupAutoPlay'] === true) {\n    void initTrackInfo(musicInfo, playerState.musicInfo)\n  } else {\n    guardLog('启动恢复：开关关闭，不装载引擎轨道（保持暂停态）')\n  }",
+    'void initTrackInfo(musicInfo, playerState.musicInfo)'),
+}, '无条件装载引擎轨道')
 
 const missed = cases.filter(([, ok]) => !ok)
 

@@ -20,6 +20,7 @@ import { normalizeFailoverChain, type FailoverStep } from '@/config/playStrategy
 import { clearForceToggle, markForceToggle } from '@/core/music/toggleRequest'
 import { guardLog } from '@/utils/guardLog'
 import { getPositionStamped, elapsedSnapshotFields, isEmpty, setStop } from './utils'
+import { getCurrentTrackId, isTempTrack } from './trackPlayerCore'
 import { getNativeFlacTrackId, setNativeFlacRate, setNativeFlacVolume } from './nativeFlac'
 import { initUnifiedPlayerEngine, onUnifiedPlayerEvent } from './engine'
 import { updateMetaData } from './playList'
@@ -738,7 +739,18 @@ export const initUnifiedPlayerController = () => {
         }
         break
       }
-      case 'ended':
+      case 'ended': {
+        // 占位轨道（2 秒静音）播完**不是**「一首歌听完」。
+        //
+        // 启动恢复时引擎里只装着占位轨（见 core/player/player.ts 的 handleRestorePlay），
+        // 它自己走完会发 `ended`。旧逻辑无条件 playNext(true)，于是「打开 App 就自己
+        // 开始取链播下一首」——用户 2026-11-16 反馈的开关无效问题的直接触发点。
+        // 这里再加一道闸：只要当前不是真实曲目，就不接下一首。
+        const endedTrackId = await getCurrentTrackId().catch(() => '')
+        if (!endedTrackId || isTempTrack(endedTrackId)) {
+          guardLog(`忽略占位轨道的播完事件（${endedTrackId || '无轨道'}），不接下一首`)
+          break
+        }
         stopPreload()
         global.lx.playerTrackId = ''
         global.app_event.playerPause()
@@ -749,6 +761,7 @@ export const initUnifiedPlayerController = () => {
         clearSettleTimeout()
         stopAwaitingSound()
         break
+      }
     }
   })
 

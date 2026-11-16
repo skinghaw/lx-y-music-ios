@@ -56,10 +56,6 @@ const load = async() => {
     if (!data || data.v !== CACHE_VERSION || !data.items) return
     for (const [key, entry] of Object.entries(data.items)) {
       if (!entry?.toggled?.id) continue
-      // 汽水没有明文播放地址，绝不能当「换源成功的结果」缓存下来：
-      // 一旦写进去，之后每次取链都会优先命中它，然后卡在缓冲里反复匹配。
-      // 这里顺手把旧版本（2026-11-15 那版）可能写坏的记录丢掉。
-      if (entry.toggled.source === 'qs') continue
       cache.set(key, entry)
     }
     log.info(`[toggleSourceCache] 已载入 ${cache.size} 条换源记录`)
@@ -139,8 +135,6 @@ export const getCachedToggleSource = (
   const entry = cache.get(originId)
   if (!entry) return null
   if (originSource && entry.toggled.source === originSource) return null
-  // 汽水只提供元信息，没有可直接播放的地址（见 rememberToggleSource 的说明）
-  if (entry.toggled.source === 'qs') return null
   return entry.toggled
 }
 
@@ -155,8 +149,6 @@ export const rememberToggleSource = (
   if (!origin?.id || !toggled?.id) return
   if (origin.source === toggled.source) return
   if (origin.id === toggled.id) return
-  // 汽水只能提供元信息，取不到播放地址 —— 它不是可落盘的换源目标
-  if (toggled.source === 'qs') return
   const prev = cache.get(origin.id)
   // 同一条记录重复写入：只更新时间，避免无意义的落盘
   if (prev && prev.toggled.id === toggled.id && prev.toggled.source === toggled.source) return

@@ -223,6 +223,15 @@ export const initTrackInfo = async(musicInfo: LX.Player.PlayMusic, mInfo: LX.Pla
   await TrackPlayer.add(tracks).then(() => list.push(...tracks))
   const queue = await TrackPlayer.getQueue() as LX.Player.Track[]
   await TrackPlayer.skip(queue.findIndex(t => t.id == tracks[0].id))
+  // ⚠️ 必须显式暂停：这里装的是 2 秒静音占位轨（Silence02s），而 RNTP 的
+  // playWhenReady 默认为 true —— `skip()` 之后会**自动开始走这条占位轨**。
+  // 走完 2 秒会发 `ended`，controller 把它当成「这首歌播完了」→ playNext(true)
+  // → 真正取链播放下一首。用户看到的现象就是「没开启动自动播放，打开 App 却自己
+  // 搜歌放起来了」，且和设置开关完全无关（2026-11-16 反馈）。
+  // 这里是启动恢复路径唯一的地方，暂停它即可从源头切断。
+  await TrackPlayer.pause().catch(() => {})
+  // 占位轨不是「已加载的歌曲」：清掉，避免其它逻辑把它当成真实曲目
+  global.lx.playerTrackId = ''
   delayUpdateMusicInfo(mInfo)
 }
 

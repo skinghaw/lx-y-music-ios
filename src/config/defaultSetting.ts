@@ -176,10 +176,7 @@ const defaultSetting: LX.AppSetting = {
 
   'search.isShowHotSearch': false,
   'search.isShowHistorySearch': true,
-  // 参与搜索的平台。qs（汽水）默认参与：用户 2026-11-15 要求「搜索里能选汽水」。
-  // 它不在平台入口枚举（musicSdk.sources）里，只出现在搜索页的源选择中，
-  // 详见 store/search/music/state.ts 的 EXTRA_SEARCH_SOURCES 说明。
-  'search.enabledSources': { kw: true, kg: true, tx: true, wy: true, mg: true, bilibili: true, qs: true, all: true },
+  'search.enabledSources': { kw: true, kg: true, tx: true, wy: true, mg: true, bilibili: true, all: true },
 
   'list.isClickPlayList': false,
   'list.isShowSource': true,

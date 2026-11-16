@@ -261,17 +261,9 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   if (cachedToggle) {
     guardLog(`换源缓存命中：${baseInfo.id} → ${cachedToggle.source}/${cachedToggle.id}`)
   }
-  // 歌单里可能已经存着「换到汽水」的旧记录（2026-11-15 那版自动匹配会挑到汽水，
-  // 并写回 meta）。汽水只给元信息、拿不到播放地址，用它取链只会卡在缓冲里，
-  // 所以这里直接忽略，回落到本源取链。
-  const metaToggle = baseInfo.meta.toggleMusicInfo
-  const safeMetaToggle = metaToggle?.source === 'qs' ? null : metaToggle
-  if (metaToggle && !safeMetaToggle) {
-    guardLog(`忽略本地记录的换源目标（汽水无播放地址）：${baseInfo.id}`)
-  }
   const toggleMusicInfo = forceToggle
     ? null
-    : (cachedToggle ?? safeMetaToggle ?? null)
+    : (cachedToggle ?? baseInfo.meta.toggleMusicInfo ?? null)
   const effectiveRefresh = isRefresh || forceToggle
 
   // 单曲音质覆盖（播放页点音质徽标切换）优先于全局设置：否则下一次刷新 URL
@@ -464,7 +456,21 @@ const handleRestorePlay = async(restorePlayInfo: LX.Player.SavedPlayInfo) => {
 
   const playMusicInfo = playerState.playMusicInfo
 
-  void initTrackInfo(musicInfo, playerState.musicInfo)
+  // 启动恢复只恢复「界面状态」（歌曲、进度、封面、歌词），**不碰播放引擎**。
+  //
+  // 原实现在这里把 2 秒静音占位轨装进引擎（initTrackInfo），而在 RNTP 里
+  // `skip()` 之后 playWhenReady 默认是 true —— 占位轨会自己走起来，2 秒后发
+  // `ended`，controller 把它当成「这首歌播完了」→ playNext(true) → 真的去取链
+  // 播放下一首。表现就是「没开启动自动播放，打开 App 却自己搜歌放起来」，
+  // 而且和开关无关（2026-11-16 用户反馈；上一版只加了开关判断，所以没修好）。
+  //
+  // 现在：开关关闭 → 引擎完全不动（也省掉一次引擎初始化，启动更快）；
+  // 开关打开 → 由 playInfo 里的 play() 正常取链起播，占位轨不再参与。
+  if (settingState.setting['player.startupAutoPlay'] === true) {
+    void initTrackInfo(musicInfo, playerState.musicInfo)
+  } else {
+    guardLog('启动恢复：开关关闭，不装载引擎轨道（保持暂停态）')
+  }
 
   void getPicPath({ musicInfo, listId: playMusicInfo.listId }).then((url: string) => {
     if (

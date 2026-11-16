@@ -25,9 +25,7 @@ import { onOpenPlayPanel } from '@/core/player/playPanels'
  *     （下次直接从新平台取链），并保留当前播放进度。
  */
 
-// 页签顺序。汽水（qs）排在最后：它的搜索结果来自汽水 PC 搜索接口，
-// 命中数通常少于主流平台，放在末尾不会把常用平台挤到右边需要横滑才能看到。
-const SOURCE_ORDER: LX.OnlineSource[] = ['tx', 'wy', 'kg', 'kw', 'mg', 'bilibili', 'qs']
+const SOURCE_ORDER: LX.OnlineSource[] = ['tx', 'wy', 'kg', 'kw', 'mg', 'bilibili']
 
 interface SearchState {
   loading: boolean

@@ -99,16 +99,11 @@ export const searchMusic = async({ name, singer, source: s, limit = 25 }) => {
   const musicName = trimStr(name)
   const tasks = []
   const excludeSource = ['xm', 'git', 'bilibili']
-  // 参与「搜索 / 跨平台匹配」的源 = 平台入口枚举 + 汽水。
-  // 汽水不在 `sources.sources` 里（它的平台入口是用户主动下线的），但搜索和换源要能用，
-  // 见 store/search/music/state.ts 的说明；这里按 id 展开，避免把汽水加回入口枚举。
-  const searchSourceIds = sources.sources.map((item) => item.id)
-  if (sources.qs && sources.qs.musicSearch) searchSourceIds.push('qs')
-  for (const sourceId of searchSourceIds) {
-    if (!sources[sourceId]?.musicSearch || sourceId == s || excludeSource.includes(sourceId)) { continue }
+  for (const source of sources.sources) {
+    if (!sources[source.id].musicSearch || source.id == s || excludeSource.includes(source.id)) { continue }
     tasks.push(
       withSearchTimeout(
-        sources[sourceId].musicSearch.search(`${musicName} ${singer || ''}`.trim(), 1, limit),
+        sources[source.id].musicSearch.search(`${musicName} ${singer || ''}`.trim(), 1, limit),
       ),
     )
   }
@@ -136,13 +131,7 @@ export const searchMusic = async({ name, singer, source: s, limit = 25 }) => {
  */
 export const findMusic = async(musicInfo) => {
   const { name, singer, albumName, interval, source: s } = musicInfo
-  // 汽水**不参与**这里的自动匹配（2026-11-16 回滚点）：
-  // findMusic 是「自动换源 / 换平台 / 失败兜底」挑候选的唯一入口，而汽水没有明文
-  // 播放地址（只有元数据 + 试听片段），它作为候选被选中后只能再走一遍跨平台匹配，
-  // 结果是「卡在缓冲中来回换」而不是出声。汽水只保留在用户主动的两个入口：
-  // 搜索页页签、播放页「换源」面板列表（那里是展示候选，不是自动决策）。
-  const lists = (await searchMusic({ name, singer, source: s, limit: 25 }))
-    .filter((item) => item?.source !== 'qs')
+  const lists = await searchMusic({ name, singer, source: s, limit: 25 })
 
   const singersRxp = /、|&|;|；|\/|,|，|\|/
   const sortSingle = (singer) => singersRxp.test(singer)
