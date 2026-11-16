@@ -207,8 +207,8 @@ checkCase('占位轨装载后不暂停（回归：打开 App 自己播下一首�
 }, '没有显式 pause')
 
 checkCase('播完事件不拦占位轨（静音轨走完就 playNext）', {
-  controller: tamper(REAL.controller, "if (!endedTrackId || isTempTrack(endedTrackId)) {", 'if (false) {'),
-}, "没有拦截占位轨")
+  controller: tamper(REAL.controller, 'if (!endedTrackId || isTempTrack(endedTrackId)) {', 'if (false) {'),
+}, '没有拦截占位轨')
 
 checkCase('启动恢复无条件装载引擎轨道（开关关闭也动引擎）', {
   playerCore: tamper(REAL.playerCore,
