@@ -29,6 +29,7 @@ import { downloadFile, writeFile } from '@/utils/fs'
 import { getDefaultDownloadPath } from '@/utils/downloadPath'
 
 import { getAllKeys, removeDataMultiple } from '@/plugins/storage'
+import { clearCachedMusicUrl } from '@/utils/musicUrlCache'
 import { storageDataPrefix } from '@/config/constant'
 import { type MusicMetadata } from 'react-native-local-media-metadata'
 export const handlePlay = (listId: SelectInfo['listId'], index: SelectInfo['index']) => {
@@ -321,7 +322,10 @@ export const handleClearMusicCache = async(musicInfo: LX.Music.MusicInfo) => {
     log.info(`[清除缓存] 待清除的缓存键: ${JSON.stringify(cacheKeys)}`)
 
     if (cacheKeys.length > 0) {
-      await removeDataMultiple(cacheKeys)
+      // ⚠️ 必须走 clearCachedMusicUrl 而不是裸 removeDataMultiple：
+      // 地址缓存另有一份索引（@music_url_index_v1），裸删会让索引里留下
+      // 「键已不存在」的幽灵条目，导致「清理缓存」后条数不减、上限淘汰算错。
+      await clearCachedMusicUrl(cacheKeys)
       log.info(`[清除缓存] URL缓存清除成功 - 歌曲名: ${musicName}, ID: ${musicId}`)
     } else {
       log.info(`[清除缓存] 未找到该歌曲的缓存 - 歌曲名: ${musicName}, ID: ${musicId}`)

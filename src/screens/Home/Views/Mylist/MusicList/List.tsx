@@ -50,6 +50,8 @@ export interface ListType {
   setSelectMode: (mode: SelectMode) => void
   selectAll: (isAll: boolean) => void
   getSelectedList: () => LX.List.ListMusics
+  /** 这一屏**实际渲染**的列表 id（可能与全局 activeListId 不同，见 handlePlay 注释） */
+  getListId: () => string
   scrollToTop: () => void
 }
 
@@ -125,6 +127,10 @@ const List = forwardRef<ListType, ListProps>(
     const [selectedList, setSelectedList] = useState<LX.List.ListMusics>([])
     const selectedListRef = useRef<LX.List.ListMusics>([])
     const currentListIdRef = useRef('')
+    // 外部（父级 listId 属性）要求切换列表时用的载入入口。
+    // 横屏右栏是常驻挂载的：用户点左栏另一张表、而全局 activeListId 恰好没变时，
+    // setActiveList 会直接 return（不广播 mylistToggled），右栏就永远停在上一次的表。
+    const loadListRef = useRef<((id: string) => void) | null>(null)
     const waitJumpListPositionRef = useRef(false)
     // 「滚到正在播放那首」的待办标记见上方 pendingJumpToPlayingRef（与头高测量一起声明）
     // 列信息必须响应式：iPad 旋转/分屏跨过宽高比阈值时重新计算，
@@ -192,6 +198,9 @@ const List = forwardRef<ListType, ListProps>(
       },
       getSelectedList() {
         return selectedListRef.current
+      },
+      getListId() {
+        return currentListIdRef.current || listId || listState.activeListId
       },
       scrollToTop() {
         flatListRef.current?.scrollToOffset({
@@ -310,8 +319,12 @@ const List = forwardRef<ListType, ListProps>(
           })
       }
       const handleChange = (ids: string[]) => {
-        if (cancelled || !ids.includes(listState.activeListId)) return
-        const id = listState.activeListId
+        // iPad 横屏是常驻 master-detail 右栏，挂载时按持久化的「上次选中列表」载入，
+        // 而全局 activeListId 可能指向另一张表（或已被清成 default）。旧写法下
+        // 「从歌单里移除歌曲」删的是 activeListId 那张表、这一屏却不刷新 ——
+        // 用户看到的就是「竖屏能删、横屏删了没反应」。
+        const id = currentListIdRef.current || listState.activeListId
+        if (cancelled || !id || !ids.includes(id)) return
         void getListMusics(id).then((list) => {
           if (cancelled || currentListIdRef.current != id) return
           selectedListRef.current = []
@@ -343,9 +356,11 @@ const List = forwardRef<ListType, ListProps>(
       global.state_event.on('mylistToggled', updateList)
       global.state_event.on('mylistJumpToPlaying', handleJumpToPlayingRequest)
       global.app_event.on('myListMusicUpdate', handleChange)
+      loadListRef.current = updateList
 
       return () => {
         cancelled = true
+        loadListRef.current = null
         for (const id of rafIds) cancelAnimationFrame(id)
         rafIds.length = 0
         global.state_event.off('mylistToggled', updateList)
@@ -356,6 +371,17 @@ const List = forwardRef<ListType, ListProps>(
       // 进了依赖反而会在同一实例内因父级重渲染而重复跑整条加载链。
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
+
+    // 父级显式换了一张表（iPad 横屏点左栏另一张列表）：右栏是常驻挂载的，
+    // 不能只在挂载时读一次 listId。`setActiveList` 在「id 没变」时直接 return、
+    // 不广播 mylistToggled，只靠事件会漏掉这些切换。
+    const prevListIdPropRef = useRef(listId)
+    useEffect(() => {
+      if (prevListIdPropRef.current === listId) return
+      prevListIdPropRef.current = listId
+      if (!listId) return
+      loadListRef.current?.(listId)
+    }, [listId])
 
     // 关键字一变（进入/退出搜索、边打字边过滤）就回到顶部：
     // 过滤后可见行数可能远小于原滚动位置，不回顶会看到「列表中部一片空白」；
@@ -479,7 +505,9 @@ const List = forwardRef<ListType, ListProps>(
       // 过滤中列表是「临时视图」：滚动位置属于整表的持久状态，不能在这里写回，
       // 否则搜完退出，整表会被带到搜索结果所在的位置。
       if (filterStateRef.current) return
-      void saveListPosition(listState.activeListId, nativeEvent.contentOffset.y)
+      // 同上：滚动位置要存到「这一屏实际显示的列表」上，不能存到全局 activeListId
+      // （横屏右栏常驻时两者可能不同，会把位置写到别的歌单上）。
+      void saveListPosition(currentListIdRef.current || listState.activeListId, nativeEvent.contentOffset.y)
     }
 
     /**

@@ -132,14 +132,18 @@ export default ({ onBack, listId }: MusicListProps) => {
         {
           musicInfo,
           index,
-          listId: listState.activeListId,
+          // ⚠️ 用「这一屏实际渲染的列表」，不能用全局 activeListId。
+          // iPad 横屏是常驻 master-detail 右栏，挂载时按持久化的「上次选中列表」载入，
+          // 全局 activeListId 可能指向另一张表。旧写法下菜单里的「删除 / 添加到 /
+          // 移动到」全部作用在另一张表上，用户看到的就是「横屏移除歌曲失效」。
+          listId: listRef.current?.getListId() || listId || listState.activeListId,
           single: false,
           selectedList: listRef.current!.getSelectedList(),
         },
         position,
       )
     },
-    [],
+    [listId],
   )
 
   const handleAddMusic = useCallback((info: SelectInfo) => {

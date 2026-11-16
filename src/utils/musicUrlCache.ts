@@ -128,13 +128,10 @@ const ensureLoaded = async() => {
 }
 
 /**
- * 读缓存的播放地址。过期或不合法返回空串（并把那条删掉）。
+ * 读一条具体条目，返回地址（空串 = 未命中 / 过期 / 格式不符）。
+ * 过期或不合法时顺手把这条删掉。
  */
-export const getCachedMusicUrl = async(
-  musicInfo: LX.Music.MusicInfo,
-  quality?: LX.Quality | null,
-): Promise<string> => {
-  const key = entryKey(musicInfo.id, quality ?? 'default')
+const readEntry = async(key: string): Promise<string> => {
   try {
     const raw = await getData<MusicUrlEntry | string>(key)
     if (!raw) return ''
@@ -163,6 +160,50 @@ export const getCachedMusicUrl = async(
     log.warn('[musicUrlCache] 读取失败:', err?.message ?? err)
     return ''
   }
+}
+
+/**
+ * 读缓存的播放地址。过期或不合法返回空串（并把那条删掉）。
+ *
+ * 写入用「实际档位」、读取用「请求档位」，两者经常对不上：用户选了「母带/臻品」，
+ * 平台降级返回 320k，那条地址就存在 `..._320k` 下面。只按请求档位查会永远未命中，
+ * 表现为「明明刚播过，再点一次还是要等 1~3 秒」。
+ *
+ * 所以这里两段式：
+ *   1) 精确档位（快路径，一次读盘）；
+ *   2) 未命中就按歌曲 id 兜底 —— 在索引里找同一首歌**任意档位**的最新一条，
+ *      只要没过期就拿来用。播放地址本身与档位无关（同一个文件），音质差异
+ *      由失败链在后续取链时纠正，比「完全不复用」划算得多。
+ */
+export const getCachedMusicUrl = async(
+  musicInfo: LX.Music.MusicInfo,
+  quality?: LX.Quality | null,
+): Promise<string> => {
+  const key = entryKey(musicInfo.id, quality ?? 'default')
+  const exact = await readEntry(key)
+  if (exact) return exact
+
+  // 兜底：同一首歌的其它档位
+  await ensureLoaded()
+  const prefix = `${storageDataPrefix.musicUrl}${musicInfo.id}_`
+  const now = Date.now()
+  const candidates: Array<{ key: string, at: number }> = []
+  for (const [k, at] of index) {
+    if (k === key || !k.startsWith(prefix)) continue
+    if (now - at > MUSIC_URL_TTL_MS) continue
+    candidates.push({ key: k, at })
+  }
+  if (!candidates.length) return ''
+  // 最新的优先：档位降级只发生在最近一次取链，那条最贴近当前可用的签名地址
+  candidates.sort((a, b) => b.at - a.at)
+  for (const item of candidates) {
+    const url = await readEntry(item.key)
+    if (url) {
+      log.info(`[musicUrlCache] 同 id 兜底命中：${musicInfo.id} 用档位键 ${item.key.split('_').pop()} 的地址`)
+      return url
+    }
+  }
+  return ''
 }
 
 /** 写入一条播放地址（受「缓存播放地址」开关控制） */

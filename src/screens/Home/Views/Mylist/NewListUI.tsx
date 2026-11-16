@@ -553,11 +553,15 @@ export default memo(() => {
     // 覆盖层挂载时按此值载入歌曲（以 listId 属性传给 MusicList）。
     setActiveList(item.id)
     setShowMusicList(true)
+    // 横屏右栏是常驻挂载的，且 setActiveList 在「点的是当前已激活列表」时直接
+    // return、不广播事件 —— 那种情况下右栏不会换表（用户点的列表和右栏显示的不一致）。
+    // 补一条显式切换，updateList 内部会判断「同一张表就只做定位」。
+    if (isHorizontal) global.state_event.mylistToggled(item.id)
     // 定位请求单独发：setActiveList 在「点的就是当前已选中的歌单」时会提前 return、
     // 不广播任何事件 —— 那正是「连续点击正在播放的歌单很多遍都没反应」的原因。
     // 这里无论如何都发一次，歌曲列表收到后自己判断这张表里有没有正在播放的那首。
     global.state_event.mylistJumpToPlaying(item.id)
-  }, [])
+  }, [isHorizontal])
 
   const listItems = useMemo(() => {
     return allList.filter(list => isListVisible(list.id)).map(list => {
@@ -904,7 +908,12 @@ export default memo(() => {
           </View>
           <View style={{ flex: 1, overflow: 'hidden' }}>
             {hasActiveList ? (
-              <MusicList />
+              // 显式传 listId：右栏常驻挂载，不传就退回「持久化的上次选中列表」，
+              // 而那个值可能与用户刚点的列表不同（setActiveList 在「值没变」时不写它）。
+              // 结果就是右栏显示 A 的歌，菜单里的「删除/添加/移动」却作用在 B 上 ——
+              // 用户反馈的「横屏从歌单移除歌曲失效」正是这条。
+              // activeListId 优先（左栏高亮的就是它），为空时才退回本次点过的那个。
+              <MusicList listId={activeListId || openListIdRef.current || undefined} />
             ) : (
               <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
                 <Text size={13} color={theme['c-500']}>点击左侧列表查看歌曲</Text>

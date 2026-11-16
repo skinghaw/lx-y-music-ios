@@ -113,6 +113,9 @@ export const flushPlayStats = async() => {
   trim()
   try {
     await saveData(STORAGE_KEY, data)
+    // 通知同步层：数据有变化了（5s debounce 落盘一次）。同步层自己做 2 分钟节流，
+    // 真正上传频率很低；用事件解耦避免 playStats ↔ webdavSync 循环依赖。
+    try { global.app_event?.playStatsUpdated?.() } catch { /* 同步层未初始化 */ }
   } catch (err: any) {
     log.error(`[playStats] 保存失败: ${err?.message ?? err}`)
   }

@@ -1,4 +1,5 @@
 import pako from 'pako'
+import { AppState } from 'react-native'
 import * as webdav from '@/utils/webdav'
 import { overwriteListFull } from '@/core/list'
 import { confirmDialog, toast } from '@/utils/tools'
@@ -109,6 +110,38 @@ async function syncPlayStats() {
   webDAVLog.info(`[Stats Sync] 统计已同步（本地合并${changed ? '有' : '无'}变化）`)
 }
 
+/**
+ * 听歌统计变化后的**独立**同步触发（只动 play_stats.json）。
+ *
+ * 为什么需要：原来的同步只有三条触发路径 —— 冷启动、歌单变化后 debounce、
+ * 手动点「同步」。用户「只听歌、不改歌单」时统计永远传不上去，另一台设备
+ * 看到的还是上次的数字（体感就是「听歌报告没同步」）。
+ *
+ * 这里刻意不复用 `triggerWebDAVSync`：它会把歌单 / 设置 / 落雪快照全部重传一遍，
+ * 因为几十秒的听歌记录去重传整份歌单不划算。改成只上传统计文件，并做 2 分钟节流。
+ */
+const STATS_SYNC_DELAY = 2 * 60 * 1000
+let statsSyncTimer: ReturnType<typeof setTimeout> | null = null
+let statsSyncing = false
+
+export const markPlayStatsChanged = () => {
+  if (!settingState.setting['sync.webdav.enable'] || !settingState.setting['sync.webdav.url']) return
+  if (statsSyncTimer != null) return
+  statsSyncTimer = setTimeout(() => {
+    statsSyncTimer = null
+    // 后台不做网络同步（iOS 会把请求一起挂起，白白多一次失败日志）；回前台后的
+    // 下一次落盘会重新触发。
+    if (AppState.currentState !== 'active') return
+    if (statsSyncing || isSyncing) return
+    statsSyncing = true
+    void syncPlayStats()
+      .catch((error: any) => { webDAVLog.warn(`[Stats Sync] 增量同步失败: ${error?.message ?? error}`) })
+      .finally(() => { statsSyncing = false })
+  }, STATS_SYNC_DELAY)
+}
+
+// 事件绑定放在 core/init/sync.ts（那里 global.app_event 一定已创建；
+// 本模块可能在更早期被设置页 import，此时 app_event 还不存在）。
 async function uploadUserApis(path: string): Promise<number> {
   const timestamp = Date.now()
   const { userApis } = await getAllDataForSync()

@@ -271,6 +271,17 @@ export class AppEvent extends Event {
     this.emit('showPlaylist')
   }
 
+  /**
+   * 听歌统计已落盘（core/playStats 的 flushPlayStats 成功后发出）。
+   *
+   * 用途：WebDAV 同步只会在「冷启动 / 歌单变化 / 手动点同步」时跑，只听说歌、
+   * 不动歌单的话听歌报告永远传不上去（另一台设备看到的就是旧数据）。
+   * 用事件解耦，避免 playStats ↔ webdavSync 互相 import 形成环。
+   */
+  playStatsUpdated() {
+    this.emit('playStatsUpdated')
+  }
+
   switchToLyricPage() {
     this.emit('switchToLyricPage')
   }

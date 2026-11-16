@@ -35,6 +35,7 @@ const FILES = {
   preloadNext: 'src/core/init/player/preloadNextMusic.ts',
   playerCore: 'src/core/player/player.ts',
   clearCache: 'src/screens/Home/Views/Setting/settings/Player/ClearCache.tsx',
+  listAction: 'src/screens/Home/Views/Mylist/MusicList/listAction.ts',
 }
 
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n')
@@ -104,6 +105,16 @@ const invariants = (files) => {
     reasons.push('清理缓存页没有播放地址缓存的管理入口')
   }
 
+  // F. 档位降级：写入按「实际档位」、读取按「请求档位」，必须同 id 兜底
+  if (!/同 id 兜底/.test(files.cache) || !/startsWith\(prefix\)/.test(cache)) {
+    reasons.push('地址缓存没有「同 id 兜底查」（平台降级返回时永远命中不到，还是会慢一次）')
+  }
+
+  // G. 单曲清缓存必须同步索引（否则索引留幽灵条目、条数不减）
+  if (!/clearCachedMusicUrl\(cacheKeys\)/.test(stripComments(files.listAction))) {
+    reasons.push('单曲「清除播放缓存」裸删存储键，没有同步地址缓存索引')
+  }
+
   return reasons
 }
 
@@ -120,6 +131,19 @@ const makeUrlCache = ({ max = 3 } = {}) => {
       if (!e) return ''
       if (now - e.t > TTL) { map.delete(`${id}_${q}`); return '' }
       return e.u
+    },
+    /** 与 utils/musicUrlCache.getCachedMusicUrl 同构：精确未命中就按 id 找最新档位 */
+    getOrFallback(id, q, now) {
+      const exact = this.get(id, q, now)
+      if (exact) return exact
+      const prefix = `${id}_`
+      let best = null
+      for (const [k, e] of map) {
+        if (!k.startsWith(prefix)) continue
+        if (now - e.t > TTL) continue
+        if (!best || e.t > best.t) best = e
+      }
+      return best ? best.u : ''
     },
     trim() {
       if (map.size <= max) return
@@ -175,6 +199,24 @@ const models = []
   h.put('s1', 'http://a', '128k', 0)
   models.push(['请求音质与预加载不同则不命中', h.take('s1', '320k', 100) == null])
 }
+{
+  // 用户选「无损」，平台降级返回 320k → 写入落在 320k 档位键下。
+  // 不兜底的话下次按 flac 查永远空，等于「白缓存」。
+  const c = makeUrlCache()
+  c.save('s1', '320k', 'http://downgraded', 0)
+  models.push(['档位降级后按请求档位（flac）也能命中同 id 的地址', c.getOrFallback('s1', 'flac', 1000) === 'http://downgraded'])
+}
+{
+  const c = makeUrlCache()
+  c.save('s1', '320k', 'http://a', 0)
+  c.save('s1', 'flac', 'http://b', 500)
+  models.push(['同 id 兜底取最新的一条（升档后的地址优先）', c.getOrFallback('s1', 'hires', 1000) === 'http://b'])
+}
+{
+  const c = makeUrlCache()
+  c.save('s1', '320k', 'http://a', 0)
+  models.push(['同 id 兜底也要过 TTL（过期地址不返回）', c.getOrFallback('s1', 'flac', TTL + 1) === ''])
+}
 
 const failedModels = models.filter(([, ok]) => !ok)
 
@@ -217,6 +259,14 @@ checkCase('预加载退回「假兜底」', {
 checkCase('交接表没有 TTL', {
   cache: tamper(REAL.cache, 'MUSIC_URL_TTL_MS', 'MUSIC_URL_noexpire'),
 }, '没有 TTL')
+
+checkCase('去掉同 id 兜底（档位降级就永远命中不到）', {
+  cache: tamper(REAL.cache, 'startsWith(prefix)', 'startsWith(prefix + "_never")'),
+}, '同 id 兜底')
+
+checkCase('单曲清缓存退回裸删（索引留幽灵条目）', {
+  listAction: tamper(REAL.listAction, 'clearCachedMusicUrl(cacheKeys)', 'removeDataMultiple(cacheKeys)'),
+}, '没有同步地址缓存索引')
 
 const missed = cases.filter(([, ok]) => !ok)
 

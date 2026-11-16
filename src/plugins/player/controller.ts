@@ -14,6 +14,7 @@ import { notePlayFailure, resetPlayFailureGuard, shouldStopAutoSkip } from '@/co
 import { getTargetPlayQuality } from '@/core/player/qualityOverride'
 import { markUnplayable, clearUnplayable, flushUnplayableNow } from '@/core/player/unplayable'
 import { flushMusicUrlCacheNow } from '@/utils/musicUrlCache'
+import { flushPlayStats } from '@/core/playStats'
 import { forgetToggleSource, flushToggleSourceCacheNow } from '@/utils/data/toggleSourceCache'
 import { isUserPaused } from '@/core/player/playIntent'
 import { setToggleOrderMode } from '@/core/music/toggleOrder'
@@ -48,6 +49,9 @@ const handleExitApp = async(reason: string) => {
   // 地址缓存的索引也补一次：否则「刚播完就退出」那几条地址在索引里没有记录，
   // 下次启动的过期清理看不到它们（见 utils/musicUrlCache.ts）
   try { flushMusicUrlCacheNow() } catch {}
+  // 听歌统计同样有 5 秒落盘节流：不补这一次，「听完一首就杀 App」会丢掉最后一段
+  // 时长（统计同步依赖这条数据，见 core/playStats.ts / core/sync/webdavSync.ts）。
+  void flushPlayStats()
   // 对齐上游 usePlaybackPersistence 的 beforeunload 兜底：退出前把当前进度落盘。
   // time 按开关取值（关闭「记住播放进度」存 0，下次从头播），与常规保存一致
   if (playerState.playMusicInfo.musicInfo && playerState.playMusicInfo.listId) {
