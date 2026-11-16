@@ -18,9 +18,17 @@ interface PageTopInsetProps {
    * 表现为标题贴着状态栏/灵动岛。
    */
   withSafeAreaTop?: boolean
+  /**
+   * 紧凑页头（36pt 高的工具条，如「歌单」页的返回/菜单/搜索那一行）。
+   *
+   * 默认公式是给「推荐」那种大标题页用的（安全区 + max(sm, 状态栏-md)），
+   * 套在这种矮工具条上会多出一大截空白 —— 返回按钮离状态栏太远，看着很空
+   * （用户 2026-11-16 反馈）。紧凑模式只留安全区 + xs(8) 的一点点呼吸间距。
+   */
+  compact?: boolean
 }
 
-const PageTopInset = memo(({ withSafeAreaTop = false }: PageTopInsetProps) => {
+const PageTopInset = memo(({ withSafeAreaTop = false, compact = false }: PageTopInsetProps) => {
   const statusBarHeight = useStatusbarHeight()
   const safeAreaTop = useSafeAreaTop()
 
@@ -28,9 +36,11 @@ const PageTopInset = memo(({ withSafeAreaTop = false }: PageTopInsetProps) => {
     () => ({
       // 与「推荐」页大标题（Discovery.header.paddingTop）用同一公式，
       // 固定页头再补上列表会自动获得的系统安全区顶部插图。
-      paddingTop: (withSafeAreaTop ? safeAreaTop : 0) + Math.max(designSpacing.sm, statusBarHeight - designSpacing.md),
+      paddingTop: (withSafeAreaTop ? safeAreaTop : 0) + (compact
+        ? designSpacing.xs
+        : Math.max(designSpacing.sm, statusBarHeight - designSpacing.md)),
     }),
-    [withSafeAreaTop, safeAreaTop, statusBarHeight],
+    [withSafeAreaTop, safeAreaTop, statusBarHeight, compact],
   )
 
   return <View style={style} />

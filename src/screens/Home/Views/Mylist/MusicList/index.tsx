@@ -202,7 +202,9 @@ export default ({ onBack, listId }: MusicListProps) => {
             安全区顶部插图（原先进列表内容里时是系统让的位），必须自己补，否则大标题会
             比「推荐」页标题高一个安全区（iPhone 59~62pt）贴住状态栏。 */}
         <View>
-          <PageTopInset withSafeAreaTop />
+          {/* compact：这一行是 36pt 高的工具条（返回/菜单/搜索），不是大标题，
+              用默认公式会多留一截空白、返回按钮明显偏低（用户 2026-11-16 反馈）。 */}
+          <PageTopInset withSafeAreaTop compact />
           <ActiveList
             ref={activeListRef}
             onShowSearchBar={handleToggleSearch}

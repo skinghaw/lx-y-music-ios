@@ -52,6 +52,9 @@ export const storageDataPrefix = {
   musicOtherSource: '@music_other_source__',
   // 换源结果表（原歌曲 id → 换到的平台歌曲），见 utils/data/toggleSourceCache.ts
   toggleSourceCache: '@toggle_source_cache_v1',
+  // 「播不出来」标记（id → 最近失败时间），见 core/player/unplayable.ts。
+  // 与换源缓存同属「提速索引」：清理缓存不碰，只有用户主动清。
+  unplayable: '@unplayable_tracks_v1',
   playInfo: '@play_info',
 
   sync: '@sync_',

@@ -15,6 +15,7 @@ import { clearLyric, clearMusicUrl, clearOtherSource, getMetaCache } from '@/uti
 import { clearSonglistDetailCache, getSonglistDetailCacheSummary } from '@/utils/data/songlistDetail'
 import { clearPlaylistIndexCache, getPlaylistIndexCacheSummary } from '@/utils/data/playlistIndex'
 import { clearToggleSourceCache, getToggleSourceCacheCount } from '@/utils/data/toggleSourceCache'
+import { getUnplayableCount, resetUnplayable } from '@/core/player/unplayable'
 
 // 缓存大小上限预设（MB，0 = 不限制）
 const CACHE_LIMIT_OPTIONS = [
@@ -68,6 +69,8 @@ export default memo(() => {
   const [playlistIndexCleaning, setPlaylistIndexCleaning] = useState(false)
   const [toggleCacheCount, setToggleCacheCount] = useState(0)
   const [toggleCleaning, setToggleCleaning] = useState(false)
+  const [unplayableCount, setUnplayableCount] = useState(0)
+  const [unplayableCleaning, setUnplayableCleaning] = useState(false)
   const [urlCleaning, setUrlCleaning] = useState(false)
   const [lyricCleaning, setLyricCleaning] = useState(false)
   const [otherSourceCleaning, setOtherSourceCleaning] = useState(false)
@@ -109,6 +112,8 @@ export default memo(() => {
   const refreshToggleCache = () => {
     // 换源匹配缓存（原歌曲 → 换到的平台，见 utils/data/toggleSourceCache）
     setToggleCacheCount(getToggleSourceCacheCount())
+    // 播放失败（灰色）标记，见 core/player/unplayable —— 与换源缓存同属提速索引
+    setUnplayableCount(getUnplayableCount())
   }
 
   const refreshAll = () => {
@@ -260,6 +265,31 @@ export default memo(() => {
     })
   }
 
+  /**
+   * 清空「播放失败（灰色）标记」。
+   *
+   * 默认**不随其它缓存一起清**（用户 2026-11-16 要求与换源缓存一起留着）：
+   * 这些标记能让长期下架的歌下次直接跳过，而不是每次冷启动都重搜五个平台再失败。
+   * 只有用户在这里主动点才清，清完那些歌会重新尝试一次。
+   */
+  const handleClearUnplayable = () => {
+    if (!unplayableCount) return
+    void confirmDialog({
+      message: '清空后这些灰色的歌会重新尝试匹配一次（不保证能播），是否继续？',
+      confirmButtonText: t('list_remove_tip_button'),
+    }).then((confirm) => {
+      if (!confirm) return
+      setUnplayableCleaning(true)
+      try {
+        resetUnplayable()
+        toast(t('setting_other_cache_clear_success_tip'))
+      } finally {
+        refreshToggleCache()
+        setUnplayableCleaning(false)
+      }
+    })
+  }
+
   const handleSetCacheLimit = (value: number) => {
     updateSetting({ 'player.cacheLimit': value })
   }
@@ -346,6 +376,12 @@ export default memo(() => {
           action="清空换源匹配缓存"
           disabled={toggleCleaning || !toggleCacheCount}
           onPress={handleClearToggleCache}
+        />
+        <CacheRow
+          label={`播放失败标记：${unplayableCount} 首（歌单里灰掉的那些歌，会随换源缓存一起保留；播成功会自动恢复）`}
+          action="清空播放失败标记"
+          disabled={unplayableCleaning || !unplayableCount}
+          onPress={handleClearUnplayable}
         />
       </View>
       <Text size={12} style={styles.limitTitle}>缓存大小上限（超出后自动清理最旧的缓存）</Text>
