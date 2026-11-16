@@ -9,6 +9,7 @@ import {
 } from '@/plugins/storage'
 import { DEFAULT_SETTING, LIST_IDS, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
 import { shouldCacheLyric, shouldCacheMusicUrl } from '@/core/cachePolicy'
+import { getCachedMusicUrl, saveCachedMusicUrl, clearCachedMusicUrl } from './musicUrlCache'
 import { throttle } from './common'
 export { storageDataPrefix }
 // import { gzip, ungzip } from '@/utils/nativeModules/gzip'
@@ -400,16 +401,14 @@ export const removeListMusics = async(ids: string[]): Promise<void> => {
   // delaySaveListScrollPosition(global.lx.listScrollPosition)
 }
 
+// 播放地址缓存的实现搬到了 utils/musicUrlCache.ts（带 TTL / 条数上限 / 索引清理），
+// 这里保留同名导出，调用方（core/music/utils.ts、设置页）无需改动。
 export const getMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality) =>
-  getData<string>(`${storageDataPrefix.musicUrl}${musicInfo.id}_${type}`).then((url) => url ?? '')
-export const saveMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality, url: string) => {
-  // 默认不缓存播放地址；只有「拖动进度条」打开的窗口里放行一次（见 core/cachePolicy.ts）
-  if (!shouldCacheMusicUrl()) return
-  return saveData(`${storageDataPrefix.musicUrl}${musicInfo.id}_${type}`, url)
-}
+  getCachedMusicUrl(musicInfo, type)
+export const saveMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality, url: string) =>
+  saveCachedMusicUrl(musicInfo, type, url)
 export const clearMusicUrl = async(keys?: string[]) => {
-  if (!keys) keys = (await getAllKeys()).filter((key) => key.startsWith(storageDataPrefix.musicUrl))
-  await removeDataMultiple(keys)
+  await clearCachedMusicUrl(keys)
 }
 
 export const getLyric = async(musicInfo: LX.Music.MusicInfo) =>

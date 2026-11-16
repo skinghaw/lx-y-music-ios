@@ -13,6 +13,7 @@ import { savePlayInfo } from '@/utils/data'
 import { notePlayFailure, resetPlayFailureGuard, shouldStopAutoSkip } from '@/core/player/autoSkipGuard'
 import { getTargetPlayQuality } from '@/core/player/qualityOverride'
 import { markUnplayable, clearUnplayable, flushUnplayableNow } from '@/core/player/unplayable'
+import { flushMusicUrlCacheNow } from '@/utils/musicUrlCache'
 import { forgetToggleSource, flushToggleSourceCacheNow } from '@/utils/data/toggleSourceCache'
 import { isUserPaused } from '@/core/player/playIntent'
 import { setToggleOrderMode } from '@/core/music/toggleOrder'
@@ -44,6 +45,9 @@ const handleExitApp = async(reason: string) => {
   // 同理：灰色「播不出来」标记也要落盘（用户 2026-11-16 要求与换源缓存一起保留），
   // 否则「判失败 → 立刻退出」这一条会在重启后消失，那首歌又白搜一遍。
   try { flushUnplayableNow() } catch {}
+  // 地址缓存的索引也补一次：否则「刚播完就退出」那几条地址在索引里没有记录，
+  // 下次启动的过期清理看不到它们（见 utils/musicUrlCache.ts）
+  try { flushMusicUrlCacheNow() } catch {}
   // 对齐上游 usePlaybackPersistence 的 beforeunload 兜底：退出前把当前进度落盘。
   // time 按开关取值（关闭「记住播放进度」存 0，下次从头播），与常规保存一致
   if (playerState.playMusicInfo.musicInfo && playerState.playMusicInfo.listId) {

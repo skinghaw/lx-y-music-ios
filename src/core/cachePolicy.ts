@@ -15,7 +15,7 @@
  * 不会和 settings 形成循环依赖。
  */
 
-let cacheMusicUrlEnabled = false
+let cacheMusicUrlEnabled = true
 let cacheLyricEnabled = false
 /** 拖进度条后的一段「允许缓存一次」窗口 */
 let seekCacheWindowUntil = 0

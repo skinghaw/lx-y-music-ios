@@ -12,6 +12,7 @@ import {
 import * as localPlay from './localPlay'
 import { handleGetOnlinePicUrl } from './utils'
 import { webDAVLog } from '@/core/webdavMusic/logger'
+import { takeUrlHandoff } from '@/core/player/urlHandoff'
 
 export { handleGetOnlinePicUrl }
 
@@ -120,6 +121,16 @@ export const getMusicUrlInfo = async({
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
   allowToggleSource?: boolean
 }): Promise<{ url: string, quality: LX.Quality | null }> => {
+  // 预加载刚取到的地址优先用（内存交接表，见 core/player/urlHandoff.ts）：
+  // 切歌时省掉一次取链 + 跨平台匹配 + 音质探测。
+  // isRefresh（换源/降音质/重取）必须绕过，否则会把「已知放不出来的旧地址」再拿回来一次。
+  if (!isRefresh) {
+    const musicId = 'progress' in musicInfo ? musicInfo.metadata.musicInfo.id : musicInfo.id
+    const handoff = takeUrlHandoff(musicId, quality)
+    if (handoff) {
+      return { url: handoff.url, quality: handoff.quality ?? quality ?? null }
+    }
+  }
   const isOnline = !('progress' in musicInfo) && musicInfo.source !== 'local' && musicInfo.source !== 'qs'
   if (isOnline) {
     const result = await resolveOnlineMusicUrl({

@@ -5,6 +5,7 @@ import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import { isCached } from '@/plugins/player/utils'
 import { prefetchNativeFlacPlayback } from '@/plugins/player/nativeFlac'
+import { hasUrlHandoff, putUrlHandoff } from '@/core/player/urlHandoff'
 
 
 const preloadMusicInfo = {
@@ -50,9 +51,17 @@ const preloadNextMusicUrl = async(curTime: number) => {
   }
 
   preloadMusicInfo.info = info
+  // 起播时的预加载（core/player/preload.ts）一般已经取好了地址并放进内存交接表；
+  // 这里直接跳过，避免同一首歌被两条链路各取一次（多一倍请求、还可能撞限流）。
+  if (hasUrlHandoff(info.musicInfo.id)) {
+    console.log('preload skipped: handoff already ready')
+    if (requestId === preloadMusicInfo.requestId) preloadMusicInfo.isLoading = false
+    return
+  }
   const urlInfo = await getMusicUrlInfo({ musicInfo: info.musicInfo }).catch(() => null)
   if (urlInfo?.url) {
     console.log('preload url', urlInfo.url)
+    putUrlHandoff(info.musicInfo.id, urlInfo.url, urlInfo.quality)
     try {
       if (requestId !== preloadMusicInfo.requestId) return
       await warmPreloadUrl(info.musicInfo, urlInfo.url, urlInfo.quality)

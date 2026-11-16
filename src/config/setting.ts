@@ -142,6 +142,14 @@ export const initSetting = async() => {
   }
   if (setting) setting['player.startupAutoPlay.legacyReset'] = true
 
+  // 「缓存播放地址」默认值从 false 改成 true（2026-11-16 用户要求：记住匹配到的地址，
+  // 点一下秒播）。存量用户的设置里已经写着 false，光改 defaultSetting 对他们无效 ——
+  // 这里一次性纠正为 true 并打标记；之后用户在设置里关掉就不会再被改回来。
+  if (setting && setting['player.cacheMusicUrl.legacyReset'] !== true) {
+    setting['player.cacheMusicUrl'] = true
+    setting['player.cacheMusicUrl.legacyReset'] = true
+  }
+
   const updatedSetting = updateSetting(setting, true)
 
   // 导航顺序迁移：以当前 NAV_MENUS 为权威来源，把后续新增的菜单项

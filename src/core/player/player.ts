@@ -41,6 +41,7 @@ import { resetPlayFailureGuard } from './autoSkipGuard'
 import { markUserPaused } from './playIntent'
 import { learnPlayedQuality } from './qualityLearn'
 import { guardLog } from '@/utils/guardLog'
+import { clearUrlHandoff } from '@/core/player/urlHandoff'
 import playerActions from '@/store/player/action'
 
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
@@ -557,6 +558,9 @@ export const switchCurrentMusicSource = (toggled: LX.Music.MusicInfoOnline) => {
     meta: { ...origin.meta, toggleMusicInfo: toggled },
   } as LX.Music.MusicInfo
   void writeBackToggleSource(origin, toggled)
+  // 手动换源后，预加载交接表里那条「原平台的地址」就不能再用了
+  clearUrlHandoff(origin.id)
+  clearUrlHandoff(toggled.id)
   // 直接走 action 而不是 core/player/playInfo 的 setPlayMusicInfo：后者会把进度清零，
   // 换源时用户正听到一半，不应该跳回 0。
   playerActions.setPlayMusicInfo(playerState.playMusicInfo.listId, next, playerState.playMusicInfo.isTempPlay)
@@ -578,6 +582,8 @@ export const applyPlayQualityToCurrent = (actualQuality: LX.Quality) => {
   if (!cur) return
   const info = 'progress' in cur ? cur.metadata.musicInfo : cur
   setQualityOverride(info.id, actualQuality)
+  // 换了音质：预加载交接表里那条是旧档位的地址，作废
+  clearUrlHandoff(info.id)
   resetPlayFailureGuard()
   // isRefresh = true：保留当前播放位置，避免选个音质就从头上重新开始
   setMusicUrl(cur, true, actualQuality, true)

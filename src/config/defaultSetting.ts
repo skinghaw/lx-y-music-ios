@@ -124,9 +124,10 @@ const defaultSetting: LX.AppSetting = {
   // 用户可在「设置 → 播放设置 → 播放失败时处理策略」里上移/下移/删掉某一步。
   // 默认：先换源 → 再降音质 → 最后下一首。
   'player.failoverChain': [...DEFAULT_FAILOVER_CHAIN],
-  // 缓存策略：默认不缓存音频地址与歌词（只在你拖进度条时把当前地址存一次），
-  // 避免大量缓存条目挤占存储、也和「换源结果写回歌单」那套数据互不干扰
-  'player.cacheMusicUrl': false,
+  // 缓存策略：**默认缓存播放地址**（2026-11-16 用户要求：记住匹配到的地址，点一下秒播）。
+  // 地址带 30 分钟 TTL + 800 条上限 + 过期清理，见 utils/musicUrlCache.ts；
+  // 歌词仍然默认不缓存（每次现取）。想省存储可在设置里各自关掉。
+  'player.cacheMusicUrl': true,
   'player.cacheLyric': false,
   // 参与自动换源的音源顺序（数组顺序即尝试顺序）
   'player.toggleSourceOrder': [...DEFAULT_SOURCE_ORDER],

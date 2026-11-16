@@ -49,6 +49,8 @@ export const storageDataPrefix = {
 
   lyric: '@lyric__',
   musicUrl: '@music_url__',
+  // 播放地址缓存的索引（键 → 写入时间），用于跨启动清理过期条目，见 utils/musicUrlCache.ts
+  musicUrlIndex: '@music_url_index_v1',
   musicOtherSource: '@music_other_source__',
   // 换源结果表（原歌曲 id → 换到的平台歌曲），见 utils/data/toggleSourceCache.ts
   toggleSourceCache: '@toggle_source_cache_v1',
