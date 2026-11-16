@@ -1,6 +1,7 @@
 import { getMusicUrlInfo, getLyricInfo } from '@/core/music'
 import { getNextPlayMusicInfo } from '@/core/player/player'
 import { hasUrlHandoff, putUrlHandoff } from '@/core/player/urlHandoff'
+import { canPreloadNext } from '@/core/player/preloadGuard'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import { preloadLog } from '@/utils/preloadLog'
@@ -103,8 +104,17 @@ export const startPreload = () => {
   if (isPreloading) return
   isPreloading = true
   const rid = ++requestId
-  preloadLog.init()
-  void preloadNextMusic(rid).finally(() => {
+  // 先过「能不能预加载」这一关（开关 + 仅 WiFi）。放在异步里是因为网络类型
+  // 需要向原生问一次；期间用户切歌会让 rid 失效，下面的 finally 只在自己那轮生效。
+  void (async() => {
+    if (!await canPreloadNext()) {
+      if (rid === requestId) isPreloading = false
+      return
+    }
+    if (rid !== requestId) return
+    preloadLog.init()
+    await preloadNextMusic(rid)
+  })().finally(() => {
     if (rid === requestId) isPreloading = false
   })
 }

@@ -9,11 +9,14 @@ import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import { onHeadphonesDisconnected } from '@/utils/nativeModules/utils'
 import { enforceCacheLimit } from '@/utils/nativeModules/cache'
+import { maybeEnforceAudioCacheLimit } from '@/core/player/audioCacheLimit'
 import { Platform } from 'react-native'
 
 
 export default async(setting: LX.AppSetting) => {
   void enforceCacheLimit((setting['player.cacheLimit'] || 0) * 1024 * 1024)
+  // 歌曲缓存上限：冷启动先收敛一次（之后每次起播再按 10 分钟节流检查）
+  maybeEnforceAudioCacheLimit(true)
 
   const setPlayStatus = () => {
     setIsPlay(true)

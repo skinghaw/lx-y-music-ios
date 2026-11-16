@@ -103,6 +103,12 @@ const defaultSetting: LX.AppSetting = {
   'player.volume': 1,
   'player.playbackRate': 1,
   'player.cacheLimit': 0,
+  // 歌曲（音频流）缓存上限，单位 MB，0 = 不限制。
+  // 与 player.cacheLimit 是两套口径：那个管「应用缓存」（封面/云盘/临时文件），
+  // 这个专管播放引擎落盘的音频。超过上限时按「最久没碰过」自动清理（见
+  // core/player/audioCacheLimit.ts + 原生 CacheModule.enforceAudioCacheLimit）。
+  // 默认 2GB：一个月正常听歌量级，超出就清最旧的，不影响最近在听的。
+  'player.audioCacheLimit': 2048,
   'player.timeoutExit': '',
   'player.timeoutExitPlayed': true,
   'player.isAutoCleanPlayedList': false,
@@ -152,6 +158,10 @@ const defaultSetting: LX.AppSetting = {
   'player.soundEffect.eq.16000': 0,
   'player.isHandleAudioFocus': true,
   'player.isEnableAudioPreload': false,
+  // 预加载下一首时只走 WiFi（默认开）：蜂窝下预取下一首会白烧流量，
+  // 而收益只有「切歌快零点几秒」，不划算（用户 2026-11-16 要求）。
+  // 判断见 utils/nativeModules/network.ts（原生 getifaddrs，无 NetInfo 依赖）。
+  'player.audioPreloadWifiOnly': true,
   'player.cacheSize': '1024',
   'player.isEnableAudioOffload': false,
   'player.useNativeFlacPlayer': false,

@@ -41,6 +41,7 @@ import { resetPlayFailureGuard } from './autoSkipGuard'
 import { markUserPaused } from './playIntent'
 import { learnPlayedQuality } from './qualityLearn'
 import { guardLog } from '@/utils/guardLog'
+import { maybeEnforceAudioCacheLimit } from '@/core/player/audioCacheLimit'
 import { clearUrlHandoff } from '@/core/player/urlHandoff'
 import playerActions from '@/store/player/action'
 
@@ -608,6 +609,9 @@ const handlePlay = async() => {
   // 会让这次刚点开的歌在第一次失败时就被判定为「已经跳过太多首」而停下
   resetPlayFailureGuard()
   resetRandomNextMusicInfo()
+  // 歌曲缓存上限：每次起播顺手检查一次（内部 10 分钟节流）。
+  // 放这里而不是定时器里：只有真的在听歌才可能涨缓存，用户不播就不该唤醒 JS。
+  maybeEnforceAudioCacheLimit()
 
   if (global.lx.restorePlayInfo) {
     void handleRestorePlay(global.lx.restorePlayInfo)

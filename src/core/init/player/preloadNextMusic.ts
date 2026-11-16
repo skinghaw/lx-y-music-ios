@@ -2,10 +2,10 @@ import { getMusicUrlInfo } from '@/core/music'
 import { getNextPlayMusicInfo, resetRandomNextMusicInfo } from '@/core/player/player'
 import { checkUrl } from '@/utils/request'
 import playerState from '@/store/player/state'
-import settingState from '@/store/setting/state'
 import { isCached } from '@/plugins/player/utils'
 import { prefetchNativeFlacPlayback } from '@/plugins/player/nativeFlac'
 import { hasUrlHandoff, putUrlHandoff } from '@/core/player/urlHandoff'
+import { canPreloadNext } from '@/core/player/preloadGuard'
 
 
 const preloadMusicInfo = {
@@ -37,8 +37,13 @@ const preloadNextMusicUrl = async(curTime: number) => {
   const currentMusicId = playerState.musicInfo.id
   if (!currentMusicId) return
 
-  // 对齐上游：预加载受「音频预加载」开关控制（设置里关闭后不再预取下一首）
-  if (!settingState.setting['player.isEnableAudioPreload']) return
+  // 对齐上游：预加载受「音频预加载」开关控制（设置里关闭后不再预取下一首）；
+  // 「仅 WiFi」（默认开）也在这里统一判断 —— 蜂窝下预取下一首会白烧流量。
+  if (!await canPreloadNext()) {
+    // 记下进度：蜂窝/未知网络下不必每 2 秒重复问一次网络类型
+    preloadMusicInfo.preProgress = curTime
+    return
+  }
 
   preloadMusicInfo.isLoading = true
   const requestId = ++preloadMusicInfo.requestId

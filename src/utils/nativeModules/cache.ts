@@ -29,6 +29,17 @@ export const clearAudioCache = !CacheModule?.clearAudioCache
   ? async(): Promise<void> => Promise.resolve()
   : (CacheModule.clearAudioCache as () => Promise<void>)
 
+/**
+ * 按「歌曲缓存上限」对音频目录做 LRU 清理（2026-11-16 用户需求）。
+ *
+ * 与 `enforceCacheLimit` 互补：那个统计 Caches + Tmp 但**跳过**音频目录，
+ * 这个只清音频目录。limitBytes <= 0 表示不限制，返回实际释放的字节数。
+ * 原生侧会跳过最近 10 分钟修改过的文件（可能正在写/正在播）。
+ */
+export const enforceAudioCacheLimit = !CacheModule?.enforceAudioCacheLimit
+  ? async(_limitBytes: number): Promise<number> => Promise.resolve(0)
+  : (CacheModule.enforceAudioCacheLimit as (limitBytes: number) => Promise<number>)
+
 // 云盘播放缓存目录（位于 Caches，可被系统回收，不参与 iCloud 备份）。
 // 与 getWebDAVPrivateDirectory（Documents，用户手动下载）区分开。
 const cloudCacheDirs = [

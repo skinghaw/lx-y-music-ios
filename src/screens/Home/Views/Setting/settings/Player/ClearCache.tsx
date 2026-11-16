@@ -10,7 +10,7 @@ import { useSettingValue } from '@/store/setting/hook'
 import { updateSetting } from '@/core/common'
 import { useI18n } from '@/lang'
 import Text from '@/components/common/Text'
-import { getAppCacheSize, clearAppCache, enforceCacheLimit, getAudioCacheSize, clearAudioCache } from '@/utils/nativeModules/cache'
+import { getAppCacheSize, clearAppCache, enforceCacheLimit, getAudioCacheSize, clearAudioCache, enforceAudioCacheLimit } from '@/utils/nativeModules/cache'
 import { clearLyric, clearMusicUrl, clearOtherSource, getMetaCache } from '@/utils/data'
 import { clearSonglistDetailCache, getSonglistDetailCacheSummary } from '@/utils/data/songlistDetail'
 import { clearPlaylistIndexCache, getPlaylistIndexCacheSummary } from '@/utils/data/playlistIndex'
@@ -25,6 +25,17 @@ const CACHE_LIMIT_OPTIONS = [
   { value: 512, label: '512MB' },
   { value: 1024, label: '1GB' },
   { value: 2048, label: '2GB' },
+]
+
+// 歌曲（音频流）缓存上限预设（MB，0 = 不限制）。
+// 与应用缓存上限分开：音频是播放引擎落盘的流数据，量级比封面/临时文件大得多，
+// 默认 2GB；超出后按「最久没碰过」自动清（见 core/player/audioCacheLimit.ts）。
+const AUDIO_CACHE_LIMIT_OPTIONS = [
+  { value: 0, label: '不限制' },
+  { value: 512, label: '512MB' },
+  { value: 1024, label: '1GB' },
+  { value: 2048, label: '2GB' },
+  { value: 4096, label: '4GB' },
 ]
 
 const CacheRow = ({ label, action, disabled, onPress }: {
@@ -54,6 +65,7 @@ const CacheRow = ({ label, action, disabled, onPress }: {
 export default memo(() => {
   const t = useI18n()
   const cacheLimit = useSettingValue('player.cacheLimit')
+  const audioCacheLimit = useSettingValue('player.audioCacheLimit')
   const [appCacheSize, setAppCacheSize] = useState<string | null>(null)
   const [audioCacheBytes, setAudioCacheBytes] = useState<number | null>(null)
   const [audioCleaning, setAudioCleaning] = useState(false)
@@ -294,6 +306,14 @@ export default memo(() => {
     updateSetting({ 'player.cacheLimit': value })
   }
 
+  const handleSetAudioCacheLimit = (value: number) => {
+    updateSetting({ 'player.audioCacheLimit': value })
+    // 改了上限立刻收敛一次，用户不用等下一次切歌才看到占用下降
+    if (value > 0) {
+      void enforceAudioCacheLimit(value * 1024 * 1024).finally(() => { refreshAudioCache() })
+    }
+  }
+
   useEffect(() => {
     refreshSonglistCache()
     refreshMetaCache()
@@ -393,6 +413,19 @@ export default memo(() => {
             check={Number(cacheLimit) == opt.value}
             label={opt.label}
             onChange={() => { handleSetCacheLimit(opt.value) }}
+            need
+          />
+        ))}
+      </View>
+      <Text size={12} style={styles.limitTitle}>歌曲缓存上限（只算音频，超出后自动清理最久没听的）</Text>
+      <View style={styles.limitList}>
+        {AUDIO_CACHE_LIMIT_OPTIONS.map((opt) => (
+          <CheckBox
+            key={opt.value}
+            marginRight={8}
+            check={Number(audioCacheLimit ?? 0) == opt.value}
+            label={opt.label}
+            onChange={() => { handleSetAudioCacheLimit(opt.value) }}
             need
           />
         ))}

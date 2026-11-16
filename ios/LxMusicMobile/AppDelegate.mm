@@ -20,6 +20,10 @@
 #import <math.h>
 #include <alloca.h>
 #include <stdlib.h>
+#include <ifaddrs.h>
+#include <sys/socket.h>
+#include <net/if.h>
+#include <arpa/inet.h>
 #include <atomic>
 #include <algorithm>
 #include <memory>
@@ -6577,6 +6581,95 @@ RCT_REMAP_METHOD(enforceCacheLimit, enforceCacheLimitWithLimitBytes:(nonnull NSN
       }
     }
     resolve(@(freed));
+  });
+}
+
+// 按「歌曲缓存上限」对音频目录做 LRU 清理（2026-11-16 用户需求）。
+//
+// 与 enforceCacheLimit 是互补的两套口径：那个统计 Caches + Tmp 但**跳过** TrackPlayer
+// 音频目录（避免误删正在播放的流）；这个只清音频目录。两个上限互不影响：
+//   - player.cacheLimit      → 应用缓存上限（封面、云盘缓存、临时文件…）
+//   - player.audioCacheLimit → 歌曲缓存上限（播放引擎落盘的音频）
+//
+// 最近 10 分钟修改过的文件不删：AVPlayer 已持有文件句柄，删掉正在写的分片可能导致
+// 当前这首播放中断；等它「凉」下来下一轮再清。
+static const long long LXAudioCacheProtectMs = 10 * 60 * 1000;
+
+RCT_REMAP_METHOD(enforceAudioCacheLimit, enforceAudioCacheLimitWithLimitBytes:(nonnull NSNumber *)limitBytes
+                          resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  long long limit = [limitBytes longLongValue];
+  if (limit <= 0) { resolve(@(0)); return; }
+
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    NSFileManager *fileManager = [NSFileManager defaultManager];
+    NSMutableArray<NSDictionary *> *files = [NSMutableArray array];
+    unsigned long long total = 0;
+    for (NSString *dir in LXAudioCacheDirectories()) {
+      NSDirectoryEnumerator *enumerator = [fileManager enumeratorAtPath:dir];
+      for (NSString *itemPath in enumerator) {
+        NSString *fullPath = [dir stringByAppendingPathComponent:itemPath];
+        NSDictionary *attrs = [fileManager attributesOfItemAtPath:fullPath error:nil];
+        if (!attrs || [attrs[NSFileType] isEqualToString:NSFileTypeDirectory]) continue;
+        unsigned long long size = [attrs[NSFileSize] unsignedLongLongValue];
+        NSDate *modDate = attrs[NSFileModificationDate];
+        long long mtime = modDate ? (long long)([modDate timeIntervalSince1970] * 1000) : 0;
+        [files addObject:@{@"path": fullPath, @"size": @(size), @"mtime": @(mtime)}];
+        total += size;
+      }
+    }
+    if (total <= (unsigned long long)limit) { resolve(@(0)); return; }
+
+    // 最久没被碰过的先删
+    NSArray *sorted = [files sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+      return [a[@"mtime"] compare:b[@"mtime"]];
+    }];
+    long long now = (long long)([[NSDate date] timeIntervalSince1970] * 1000);
+    unsigned long long freed = 0;
+    for (NSDictionary *f in sorted) {
+      if (total <= (unsigned long long)limit) break;
+      if (now - [f[@"mtime"] longLongValue] < LXAudioCacheProtectMs) continue;
+      unsigned long long size = [f[@"size"] unsignedLongLongValue];
+      if ([fileManager removeItemAtPath:f[@"path"] error:nil]) {
+        total -= size;
+        freed += size;
+      }
+    }
+    resolve(@((double)freed));
+  });
+}
+
+// 当前网络接入类型：wifi / cellular / wired / none / unknown
+//
+// 用途：预加载下一首默认「仅 WiFi」（见 core/player/preload.ts）。项目没有 NetInfo
+// 依赖，这里用 getifaddrs 读接口表判断：iOS 上 en0 = WiFi，pdp_ip* = 蜂窝。
+// 判定失败一律返回 unknown，JS 侧按「不是 WiFi」保守处理（宁可不预加载，也不偷跑流量）。
+static NSString *LXCurrentNetworkType(void) {
+  struct ifaddrs *interfaces = NULL;
+  if (getifaddrs(&interfaces) != 0) return @"unknown";
+  BOOL wifi = NO, cellular = NO, wired = NO;
+  for (struct ifaddrs *ifa = interfaces; ifa != NULL; ifa = ifa->ifa_next) {
+    if (ifa->ifa_addr == NULL) continue;
+    sa_family_t family = ifa->ifa_addr->sa_family;
+    if (family != AF_INET && family != AF_INET6) continue;
+    if ((ifa->ifa_flags & IFF_UP) == 0) continue;
+    if (ifa->ifa_flags & IFF_LOOPBACK) continue;
+    NSString *name = [NSString stringWithUTF8String:ifa->ifa_name];
+    if (name.length == 0) continue;
+    if ([name isEqualToString:@"en0"]) wifi = YES;
+    else if ([name hasPrefix:@"pdp_ip"]) cellular = YES;
+    else if ([name isEqualToString:@"en1"] || [name isEqualToString:@"en2"]) wired = YES;
+  }
+  freeifaddrs(interfaces);
+  if (wifi) return @"wifi";
+  if (wired) return @"wired";
+  if (cellular) return @"cellular";
+  return @"none";
+}
+
+RCT_REMAP_METHOD(getNetworkType, getNetworkTypeWithResolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  // getifaddrs 是同步的本地调用（微秒级），但仍放到后台队列，避免与主线程抢
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    resolve(LXCurrentNetworkType());
   });
 }
 

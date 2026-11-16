@@ -624,6 +624,8 @@
   "setting_play_audio_preload": "启用音频预加载",
   "setting_play_audio_preload_desc": "播放当前歌曲时，提前把下一首的播放地址取好放在内存里，切歌时直接交接，省掉一次取链和换源匹配。取失败不影响播放，切歌时会重新取链。",
   "setting_play_audio_preload_tip": "音频预加载设置已更新，重新播放后生效。",
+  "setting_play_audio_preload_wifi_only": "仅 WiFi 下预加载",
+  "setting_play_audio_preload_wifi_only_desc": "移动网络下不再预取下一首，避免偷跑流量。WiFi 下切歌依旧会提前把地址准备好。判断不出网络类型时按「不是 WiFi」处理。",
   "setting_play_auto_clean_played_list": "自动清空已播放列表",
   "setting_play_auto_clean_played_list_tip": "随机播放模式下，通过点击「与播放列表相同的列表」内的歌曲切歌时，若启用「自动清空已播放列表」，则已播放的歌曲将重新参与随机播放。",
   "setting_play_auto_skip_error": "播放失败时自动跳过",

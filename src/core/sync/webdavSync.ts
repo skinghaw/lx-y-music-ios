@@ -16,6 +16,7 @@ import {
   saveDownloadTasks,
 } from '@/utils/data/download'
 import downloadState from '@/store/download/state'
+import { getData, saveData } from '@/plugins/storage'
 import { flushPlayStats, getPlayStatsData, mergePlayStats } from '@/core/playStats'
 import { getOperationQueue, clearOperationQueue, loadOperationQueue } from './opQueue'
 import { filterSensitiveSettingsForSync, getAllDataForSync } from './syncHelpers'
@@ -24,6 +25,115 @@ import { buildLxBackupData } from './lxBackupFile'
 let listsChanged = false
 let isSyncing = false
 let nextListsUploadExtraData: ListsSyncExtraData | null = null
+
+// ===========================================================================
+// 上传去重 / 远端变更检测（2026-11-16 流量优化）
+//
+// 用户实测：半个月 WebDAV 上传流量花了 1G。原来每次同步的三处浪费：
+//   1) `uploadLxBackupSnapshot()` **每次同步都无条件上传**一份全量「落雪格式」
+//      快照（gzip 后仍有几百 KB ~ 几 MB），哪怕歌单一个字都没改；
+//   2) `triggerWebDAVSync` 一进来就 `downloadFile(playlists.json)` 下载**全文**，
+//      只为了看一眼 `lastModified` —— 歌单大的话每次同步下行也是几 MB；
+//   3) `uploadLists` 每次全量 PUT 整份歌单，哪怕只改了一首歌；
+//      再加上 `markListsChanged` 3 秒防抖（批量拖拽会连续触发多次）。
+//
+// 现在：
+//   - 用 `getStat`（PROPFIND，几百字节）拿「size + mtime」当远端指纹，
+//     指纹没变就**不下载全文**；
+//   - 上传前算内容指纹，与「上次成功上传的指纹」相同就跳过 PUT；
+//   - 落雪快照默认 24 小时才传一次（手动同步强制传）；
+//   - 歌单改动防抖 3s → 15s（连续操作合并成一次）。
+//
+// 兼容性：状态存在本地 storage，丢了只会退化成「多传一次」，不影响正确性；
+// 只有「远端指纹没变」时才依赖内容指纹去重，远端被外部改过一定会走下载合并。
+// ===========================================================================
+const SYNC_STATE_KEY = '@webdav_sync_state_v1'
+/** 落雪格式快照的最小上传间隔（手动同步不受限） */
+const LX_SNAPSHOT_MIN_INTERVAL = 24 * 60 * 60 * 1000
+/** 歌单改动后的同步防抖：原来 3s，批量拖拽/删歌会连续触发多次全量上传 */
+const LISTS_SYNC_DEBOUNCE = 15 * 1000
+
+interface SyncStateV1 {
+  v: 1
+  /** 远端文件路径 → 上次成功上传的内容指纹 */
+  uploaded: Record<string, string>
+  /** 上次见到的 playlists.json 远端指纹（size-mtime） */
+  remoteListsFingerprint?: string
+  /** 上次上传落雪快照的时间 */
+  lxSnapshotAt?: number
+}
+
+let syncState: SyncStateV1 = { v: 1, uploaded: {} }
+let syncStateLoaded = false
+let syncStateTimer: ReturnType<typeof setTimeout> | null = null
+
+const ensureSyncState = async() => {
+  if (syncStateLoaded) return
+  syncStateLoaded = true
+  try {
+    const stored = await getData<SyncStateV1>(SYNC_STATE_KEY)
+    if (stored?.v === 1 && stored.uploaded && typeof stored.uploaded === 'object') {
+      syncState = {
+        v: 1,
+        uploaded: stored.uploaded,
+        remoteListsFingerprint: stored.remoteListsFingerprint,
+        lxSnapshotAt: stored.lxSnapshotAt,
+      }
+    }
+  } catch (err: any) {
+    webDAVLog.warn(`[Sync] 同步状态读取失败（退化为不去重）: ${err?.message ?? err}`)
+  }
+}
+
+const persistSyncState = () => {
+  if (syncStateTimer != null) return
+  syncStateTimer = setTimeout(() => {
+    syncStateTimer = null
+    void saveData(SYNC_STATE_KEY, syncState).catch(() => {})
+  }, 1000)
+}
+
+/** 轻量内容指纹（FNV-1a + 长度；只用于「内容变没变」，不需要抗碰撞） */
+const hashContent = (content: string): string => {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < content.length; i++) {
+    hash ^= content.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `${(hash >>> 0).toString(36)}-${content.length}`
+}
+
+/**
+ * 只有内容变了才上传。返回是否真的上传了。
+ * `force` 用于「用户手动上传」或「远端被外部改过」的场景，绕过指纹比较。
+ * `fingerprintSource`：文件里带时间戳时（每次 UUID 都不同）用它算指纹，
+ * 否则指纹永远不一样、去重等于没做。
+ */
+const uploadIfChanged = async(
+  path: string,
+  content: string,
+  force = false,
+  fingerprintSource?: string,
+): Promise<boolean> => {
+  await ensureSyncState()
+  const hash = hashContent(fingerprintSource ?? content)
+  if (!force && syncState.uploaded[path] === hash) {
+    webDAVLog.info(`[Sync] ${path} 内容未变化，跳过上传（节省流量）`)
+    return false
+  }
+  await webdav.uploadFile(path, content)
+  syncState.uploaded[path] = hash
+  persistSyncState()
+  return true
+}
+
+/** 远端文件指纹：size + mtime。比下载全文便宜三个数量级 */
+const remoteFileFingerprint = (stat: any): string => {
+  if (!stat) return ''
+  const size = Number(stat.size) || 0
+  const mtime = stat.lastModified ? new Date(stat.lastModified).getTime() : 0
+  return `${size}-${mtime}`
+}
 
 interface ListsSyncFile {
   version?: string
@@ -47,7 +157,7 @@ const debouncedSync = debounce(() => {
       listsChanged = false
     })
   }
-}, 3000)
+}, LISTS_SYNC_DEBOUNCE)
 
 export const markListsChanged = () => {
   if (!settingState.setting['sync.webdav.enable']) return
@@ -102,11 +212,14 @@ async function syncPlayStats() {
   if (!changed && remoteContent && localBefore <= remoteUpdatedAt) return
 
   await flushPlayStats()
-  await webdav.uploadFile(path, JSON.stringify({
-    version: '1',
-    lastModified: Date.now(),
-    data: getPlayStatsData(),
-  }))
+  const statsData = getPlayStatsData()
+  // 内容没变就别再 PUT 一次（lastModified 每次都会变，指纹只算 data）
+  await uploadIfChanged(
+    path,
+    JSON.stringify({ version: '1', lastModified: Date.now(), data: statsData }),
+    false,
+    JSON.stringify({ version: '1', data: statsData }),
+  )
   webDAVLog.info(`[Stats Sync] 统计已同步（本地合并${changed ? '有' : '无'}变化）`)
 }
 
@@ -142,7 +255,7 @@ export const markPlayStatsChanged = () => {
 
 // 事件绑定放在 core/init/sync.ts（那里 global.app_event 一定已创建；
 // 本模块可能在更早期被设置页 import，此时 app_event 还不存在）。
-async function uploadUserApis(path: string): Promise<number> {
+async function uploadUserApis(path: string, force = false): Promise<number> {
   const timestamp = Date.now()
   const { userApis } = await getAllDataForSync()
   const dataObject = {
@@ -150,11 +263,17 @@ async function uploadUserApis(path: string): Promise<number> {
     lastModified: timestamp,
     data: userApis,
   }
-  await webdav.uploadFile(path, JSON.stringify(dataObject))
+  // lastModified 每次都变，指纹只算内容部分（文件本身仍写完整结构，兼容其他端）
+  await uploadIfChanged(
+    path,
+    JSON.stringify(dataObject),
+    force,
+    JSON.stringify({ version: '2', data: userApis }),
+  )
   return timestamp
 }
 
-async function uploadLists(path: string, listsData: LX.List.ListDataFull): Promise<number> {
+async function uploadLists(path: string, listsData: LX.List.ListDataFull, force = false): Promise<number> {
   const timestamp = Date.now()
   const { playHistory, downloadTasks } = nextListsUploadExtraData ?? await getAllDataForSync()
   nextListsUploadExtraData = null
@@ -169,7 +288,11 @@ async function uploadLists(path: string, listsData: LX.List.ListDataFull): Promi
   if (settingState.setting['sync.webdav.syncDownloadTasks']) {
     dataObject.downloadTasks = downloadTasks
   }
-  await webdav.uploadFile(path, JSON.stringify(dataObject))
+  // 指纹只算「内容」（不含 lastModified）—— 只改了一首歌也只会传一次，
+  // 反复触发的同步内容相同就直接跳过 PUT。
+  const fingerprintSource = JSON.stringify({ ...dataObject, lastModified: 0 })
+  const uploaded = await uploadIfChanged(path, JSON.stringify(dataObject), force, fingerprintSource)
+  if (!uploaded) return timestamp
   updateSetting({ 'sync.webdav.lastSyncTimeLists': timestamp })
   return timestamp
 }
@@ -277,7 +400,7 @@ async function applyMergedExtraData(remoteData: ListsSyncFile) {
   }
 }
 
-async function uploadSettings(path: string): Promise<number> {
+async function uploadSettings(path: string, force = false): Promise<number> {
   const timestamp = Date.now()
   const { settings } = await getAllDataForSync()
   const dataObject = {
@@ -285,7 +408,12 @@ async function uploadSettings(path: string): Promise<number> {
     lastModified: timestamp,
     data: settings,
   }
-  await webdav.uploadFile(path, JSON.stringify(dataObject))
+  await uploadIfChanged(
+    path,
+    JSON.stringify(dataObject),
+    force,
+    JSON.stringify({ version: '2', data: settings }),
+  )
   return timestamp
 }
 
@@ -312,8 +440,8 @@ export async function manualUploadSettingsAndApis() {
     const remoteSettingsPath = getRemoteSettingsFilePath()
     const remoteUserApisPath = getRemoteUserApisFilePath()
 
-    await uploadSettings(remoteSettingsPath)
-    await uploadUserApis(remoteUserApisPath)
+    await uploadSettings(remoteSettingsPath, true)
+    await uploadUserApis(remoteUserApisPath, true)
 
     toast('上传成功！')
   } catch (error: any) {
@@ -394,7 +522,7 @@ export async function manualUploadLists() {
   try {
     const remoteListsPath = getRemoteListsFilePath()
     const { lists } = await getAllDataForSync()
-    await uploadLists(remoteListsPath, lists)
+    await uploadLists(remoteListsPath, lists, true)
     await clearOperationQueue()
     toast('歌单上传成功！')
   } catch (error: any) {
@@ -456,20 +584,46 @@ export async function manualDownloadLists() {
  * （桌面版 readLxConfigFile 对 .json 走明文，两者都认）。
  *
  * 失败不影响同步结果，只记日志。
+ *
+ * **流量控制（2026-11-16）**：原来每次同步都无条件上传这份全量快照 —— 用户半个月
+ * 只同步歌单就花了 1G 上传流量，大头就在这里。现在：
+ *   - 默认 24 小时最多传一次（`LX_SNAPSHOT_MIN_INTERVAL`）；手动同步强制传；
+ *   - 内容没变（指纹相同）也不传。
+ * 需要「立刻把最新数据导到电脑版」时，点一次「手动同步」即可。
  */
-async function uploadLxBackupSnapshot() {
+async function uploadLxBackupSnapshot(force = false) {
+  await ensureSyncState()
+  const now = Date.now()
+  if (!force && syncState.lxSnapshotAt && now - syncState.lxSnapshotAt < LX_SNAPSHOT_MIN_INTERVAL) {
+    webDAVLog.info('[Backup] 落雪快照距上次上传不足 24 小时，跳过（节省流量；手动同步可强制）')
+    return
+  }
   const path = settingState.setting['sync.webdav.path'] || '/LX_Music/'
   const cleanPath = '/' + path.replace(/^\/|\/$/g, '')
   try {
     const data = await buildLxBackupData()
     const json = JSON.stringify(data)
-    await webdav.uploadBinaryFile(`${cleanPath}/lx_datas_v2.lxmc`, Buffer.from(pako.gzip(json)))
+    // 内容没变就完全不用传（gzip 前后都一样，直接比原文）
+    const hash = hashContent(json)
+    const snapshotKey = `${cleanPath}/lx_datas_v2.lxmc`
+    if (!force && syncState.uploaded[snapshotKey] === hash) {
+      webDAVLog.info('[Backup] 落雪快照内容未变化，跳过上传')
+      syncState.lxSnapshotAt = now
+      persistSyncState()
+      return
+    }
+    await webdav.uploadBinaryFile(snapshotKey, Buffer.from(pako.gzip(json)))
+    syncState.uploaded[snapshotKey] = hash
+    syncState.lxSnapshotAt = now
+    persistSyncState()
     webDAVLog.info('[Backup] 已上传落雪格式快照 lx_datas_v2.lxmc')
   } catch (error: any) {
     webDAVLog.warn(`[Backup] lxmc 快照上传失败，退化为明文 json: ${error?.message ?? error}`)
     try {
       const data = await buildLxBackupData()
-      await webdav.uploadFile(`${cleanPath}/lx_datas_v2.json`, JSON.stringify(data))
+      await uploadIfChanged(`${cleanPath}/lx_datas_v2.json`, JSON.stringify(data), force)
+      syncState.lxSnapshotAt = now
+      persistSyncState()
       webDAVLog.info('[Backup] 已上传落雪格式快照 lx_datas_v2.json（明文兜底）')
     } catch (fallbackError: any) {
       webDAVLog.warn(`[Backup] 落雪格式快照上传失败: ${fallbackError?.message ?? fallbackError}`)
@@ -500,6 +654,52 @@ export async function triggerWebDAVSync(isManual = false) {
   }
 
   try {
+    // ① 先用 PROPFIND 拿远端指纹（几百字节），替代「一进来就下载整份歌单」。
+    //    指纹 = size + mtime：内容变了它一定变，没变就完全不用下载。
+    await ensureSyncState()
+    const remoteStat = await webdav.getStat(remoteListsPath).catch(() => null)
+    const remoteFingerprintNow = remoteFileFingerprint(remoteStat)
+    const remoteChanged = remoteStat != null && remoteFingerprintNow !== syncState.remoteListsFingerprint
+    const localDirty = getOperationQueue().length > 0 || listsChanged
+
+    const finishSync = async() => {
+      // 收尾：刷新远端指纹（下次据此判断「要不要下载」）+ 快照（24h 节流）
+      const stat = await webdav.getStat(remoteListsPath).catch(() => null)
+      if (stat) {
+        syncState.remoteListsFingerprint = remoteFileFingerprint(stat)
+        persistSyncState()
+      }
+      await uploadLxBackupSnapshot(isManual)
+    }
+
+    if (remoteStat == null) {
+      webDAVLog.info('[Sync] 云端无歌单文件，上传本地')
+      const { lists } = await getAllDataForSync()
+      await uploadLists(remoteListsPath, lists, true)
+      await clearOperationQueue()
+      if (isManual) toast('歌单上传成功！')
+      await finishSync()
+      return
+    }
+
+    if (!remoteChanged && !localDirty) {
+      webDAVLog.info('[Sync] 远端未变化、本地无改动，跳过（不下载、不上传）')
+      if (isManual) toast('歌单已是最新，无需同步')
+      await finishSync()
+      return
+    }
+
+    if (!remoteChanged) {
+      webDAVLog.info('[Sync] 远端未变化、本地有改动，直接上传（不下载全文）')
+      const { lists } = await getAllDataForSync()
+      await uploadLists(remoteListsPath, lists)
+      await clearOperationQueue()
+      if (isManual) toast('本地歌单已上传！')
+      await finishSync()
+      return
+    }
+
+    // ② 远端真的变了（或本机第一次看到）→ 才下载全文并合并
     const remoteListsContent = await webdav.downloadFile(remoteListsPath)
 
     if (remoteListsContent === null) {
@@ -525,9 +725,10 @@ export async function triggerWebDAVSync(isManual = false) {
         if (userChoice === true) {
           webDAVLog.info('[Sync] User chose to upload local state during first sync.')
           const { lists: currentLocalLists } = await getAllDataForSync()
-          await uploadLists(remoteListsPath, currentLocalLists)
+          await uploadLists(remoteListsPath, currentLocalLists, true)
           await clearOperationQueue()
           toast('本地歌单已上传覆盖云端！')
+          await finishSync()
           return
         } else if (userChoice === false) {
           webDAVLog.info('[Sync] User chose to download remote state during first sync.')
@@ -536,6 +737,7 @@ export async function triggerWebDAVSync(isManual = false) {
           await clearOperationQueue()
           updateSetting({ 'sync.webdav.lastSyncTimeLists': remoteTimestamp })
           toast('已从云端同步歌单数据到本地！')
+          await finishSync()
           return
         } else {
           webDAVLog.info('[Sync] First sync resolution cancelled.')
@@ -544,7 +746,10 @@ export async function triggerWebDAVSync(isManual = false) {
         }
       }
 
-      const hasRemoteUpdate = remoteTimestamp > localTimestamp
+      // 能走到这里就说明「远端指纹变了」（见上面的 remoteChanged 分支），
+      // 一律按「远端更新」处理。原来的判断是 `remoteTimestamp > localTimestamp`，
+      // 另一台设备时钟偏慢时会出现「远端明明变了、本地却认为自己是新的」→ 直接覆盖云端。
+      const hasRemoteUpdate = true
       const localOpQueue = getOperationQueue()
       const hasLocalChanges = localOpQueue.length > 0 || listsChanged || await hasLocalExtraDataChanges(remoteData)
 
@@ -577,7 +782,7 @@ export async function triggerWebDAVSync(isManual = false) {
           if (userChoice === true) {
             webDAVLog.info('[Sync] Conflict resolved by user: Force pushing local state.')
             const { lists: currentLocalLists } = await getAllDataForSync()
-            await uploadLists(remoteListsPath, currentLocalLists)
+            await uploadLists(remoteListsPath, currentLocalLists, true)
             await clearOperationQueue()
             toast('已强制使用本地歌单覆盖云端！')
           } else if (userChoice === false) {
@@ -617,8 +822,8 @@ export async function triggerWebDAVSync(isManual = false) {
       }
     }
 
-    // 同步成功后再落一份「落雪格式」快照（电脑版可导入），失败不影响同步结论
-    await uploadLxBackupSnapshot()
+    // 收尾：刷新远端指纹 + 落一份「落雪格式」快照（24h 节流，手动同步强制）
+    await finishSync()
   } catch (error: any) {
     webDAVLog.error(`[Sync] Sync failed: ${error.stack ?? error.message}`)
     toast(`同步失败: ${error.message}`, 'long')
