@@ -1,5 +1,5 @@
 import { getOtherSource } from '@/core/music/utils'
-import { DEFAULT_PLATFORM_PRIORITY, normalizeSourceOrder } from '@/config/playStrategy'
+import { DEFAULT_PLATFORM_ORDER, normalizePlatformOrder } from '@/config/playStrategy'
 import music from '@/utils/musicSdk'
 import settingState from '@/store/setting/state'
 import { log } from '@/utils/log'
@@ -89,9 +89,9 @@ export const buildCommentChain = async(musicInfo: LX.Music.MusicInfoOnline): Pro
       log.warn(`[评论回退] 同曲搜索失败: ${err?.message ?? err}`)
     }
 
-    const priority = normalizeSourceOrder(
-      settingState.setting['player.platformPriority'],
-      DEFAULT_PLATFORM_PRIORITY,
+    const priority = normalizePlatformOrder(
+      settingState.setting['player.platformOrder'],
+      DEFAULT_PLATFORM_ORDER,
     )
     const rank = (source: string) => {
       const index = priority.indexOf(source)

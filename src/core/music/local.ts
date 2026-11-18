@@ -2,12 +2,12 @@ import { saveLyric, saveMusicUrl, getPlayerLyric } from '@/utils/data'
 import {
   buildLyricInfo,
   getCachedLyricInfo,
-  getOnlineOtherSourceLyricByLocal,
-  getOnlineOtherSourceLyricInfo,
-  getOnlineOtherSourceMusicUrl,
-  getOnlineOtherSourceMusicUrlByLocal,
-  getOnlineOtherSourcePicByLocal,
-  getOnlineOtherSourcePicUrl,
+  getOnlineOtherPlatformLyricByLocal,
+  getOnlineOtherPlatformLyricInfo,
+  getOnlineOtherPlatformMusicUrl,
+  getOnlineOtherPlatformMusicUrlByLocal,
+  getOnlineOtherPlatformPicByLocal,
+  getOnlineOtherPlatformPicUrl,
   getOtherSource,
 } from './utils'
 import { getLocalFilePath } from '@/utils/music'
@@ -185,7 +185,7 @@ export const getMusicUrl = async({
   }
 
   try {
-    return await getOnlineOtherSourceMusicUrlByLocal(musicInfo, isRefresh).then(
+    return await getOnlineOtherPlatformMusicUrlByLocal(musicInfo, isRefresh).then(
       ({ url, quality, isFromCache }) => {
         if (!isFromCache) void saveMusicUrl(musicInfo, quality, url)
         return url
@@ -197,7 +197,7 @@ export const getMusicUrl = async({
 
   onToggleSource()
   return getOtherSourceByLocal(musicInfo, async(otherSource) => {
-    return getOnlineOtherSourceMusicUrl({
+    return getOnlineOtherPlatformMusicUrl({
       musicInfos: [...otherSource],
       onToggleSource,
       isRefresh,
@@ -332,11 +332,11 @@ export const getPicUrl = async({
   }
 
   try {
-    const result = await getOnlineOtherSourcePicByLocal(musicInfo)
+    const result = await getOnlineOtherPlatformPicByLocal(musicInfo)
     webDAVLog?.info('getPicUrl: fetched online cover', { url: result.url })
     return result.url
   } catch (err) {
-    webDAVLog?.warn('getPicUrl: getOnlineOtherSourcePicByLocal failed', { err })
+    webDAVLog?.warn('getPicUrl: getOnlineOtherPlatformPicByLocal failed', { err })
   }
 
   // 云盘（WebDAV）不走自定义源换源，返回空；普通本地音乐走自定义源换源回退
@@ -344,7 +344,7 @@ export const getPicUrl = async({
 
   onToggleSource()
   return getOtherSourceByLocal(musicInfo, async(otherSource) => {
-    return getOnlineOtherSourcePicUrl({
+    return getOnlineOtherPlatformPicUrl({
       musicInfos: [...otherSource],
       onToggleSource,
       isRefresh,
@@ -448,7 +448,7 @@ export const getLyricInfo = async({
       }
       webDAVLog?.info('getLyricInfo: WebDAV music fetching lyric from online source', { musicId: musicInfo.id })
       try {
-        return await getOnlineOtherSourceLyricByLocal(musicInfo, isRefresh).then(
+        return await getOnlineOtherPlatformLyricByLocal(musicInfo, isRefresh).then(
           async({ lyricInfo, isFromCache }) => {
             if (!isFromCache) void saveLyric(musicInfo, lyricInfo)
             webDAVLog?.info('getLyricInfo: WebDAV music fetched lyric successfully', { musicId: musicInfo.id })
@@ -479,7 +479,7 @@ export const getLyricInfo = async({
   }
 
   try {
-    return await getOnlineOtherSourceLyricByLocal(musicInfo, isRefresh).then(
+    return await getOnlineOtherPlatformLyricByLocal(musicInfo, isRefresh).then(
       async({ lyricInfo, isFromCache }) => {
         if (!isFromCache) void saveLyric(musicInfo, lyricInfo)
         return buildLyricInfo(lyricInfo)
@@ -489,7 +489,7 @@ export const getLyricInfo = async({
 
   onToggleSource()
   return getOtherSourceByLocal(musicInfo, async(otherSource) => {
-    return getOnlineOtherSourceLyricInfo({
+    return getOnlineOtherPlatformLyricInfo({
       musicInfos: [...otherSource],
       onToggleSource,
       isRefresh,

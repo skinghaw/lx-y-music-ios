@@ -6,7 +6,7 @@
  * 需求原文：「歌曲播放失败灰色的缓存记录也要留着，跟那个记住播放链接和平台的缓存一起留着。」
  *
  * 背景：
- *   - 换源结果表 `@toggle_source_cache_v1`（utils/data/toggleSourceCache）是「提速索引」，
+ *   - 换平台匹配表 `@platform_match_cache_v1`（utils/data/platformMatchCache）是「提速索引」，
  *     清理缓存不会碰它；
  *   - 「播不出来」标记原来是**纯内存**，重启即丢 → 长期下架的歌每次冷启动都重搜五个
  *     平台、再失败一次、再画一次灰，白等几十秒。

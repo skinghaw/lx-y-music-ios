@@ -15,11 +15,16 @@ import { getTargetPlayQuality } from '@/core/player/qualityOverride'
 import { markUnplayable, clearUnplayable, flushUnplayableNow } from '@/core/player/unplayable'
 import { flushMusicUrlCacheNow } from '@/utils/musicUrlCache'
 import { flushPlayStats } from '@/core/playStats'
-import { forgetToggleSource, flushToggleSourceCacheNow } from '@/utils/data/toggleSourceCache'
+import { forgetPlatformMatch, flushPlatformMatchCacheNow } from '@/utils/data/platformMatchCache'
+import {
+  ensureAudioSourceMatchLoaded,
+  flushAudioSourceMatchCacheNow,
+  rememberAudioSourceMatch,
+} from '@/utils/data/audioSourceMatchCache'
 import { isUserPaused } from '@/core/player/playIntent'
-import { setToggleOrderMode } from '@/core/music/toggleOrder'
 import { normalizeFailoverChain, type FailoverStep } from '@/config/playStrategy'
-import { clearForceToggle, markForceToggle } from '@/core/music/toggleRequest'
+import { clearForcePlatformSwitch, markForcePlatformSwitch } from '@/core/music/platformSwitch'
+import { hasOtherAudioSource, resetSourceSwitchState, switchToNextAudioSource } from '@/core/player/sourceSwitch'
 import { guardLog } from '@/utils/guardLog'
 import { getPositionStamped, elapsedSnapshotFields, isEmpty, setStop } from './utils'
 import { getCurrentTrackId, isTempTrack } from './trackPlayerCore'
@@ -40,9 +45,11 @@ const STEP_STATUS_KEY: Record<FailoverStep, string> = {
 
 const handleExitApp = async(reason: string) => {
   global.lx.isPlayedStop = false
-  // 退出前把节流窗口内的换源结果落盘：否则「换源成功 → 立刻退出」这条记录丢掉，
+  // 退出前把节流窗口内的换平台结果落盘：否则「换平台成功 → 立刻退出」这条记录丢掉，
   // 下次启动又得重新跨平台搜索（用户 2026-11-15 反馈的「重启后缓存不生效」）。
-  try { flushToggleSourceCacheNow() } catch {}
+  try { flushPlatformMatchCacheNow() } catch {}
+  // 换音源的命中记录同理（用户 2026-11-18 要求保存）
+  try { flushAudioSourceMatchCacheNow() } catch {}
   // 同理：灰色「播不出来」标记也要落盘（用户 2026-11-16 要求与换源缓存一起保留），
   // 否则「判失败 → 立刻退出」这一条会在重启后消失，那首歌又白搜一遍。
   try { flushUnplayableNow() } catch {}
@@ -116,12 +123,23 @@ export const initUnifiedPlayerController = () => {
   // 已经按「播完」处理过的歌 id（见 handlePossibleTrackEnd：避免 stopped + idle 连跳两首）
   let endHandledTrackId = ''
   const SETTLE_CONFIRM_MS = 3000
+  /**
+   * 本次恢复「刚换到的新音源」——等到真的出声（playing）才写进换音源缓存。
+   *
+   * 不在切换成功时就写：脚本初始化成功 ≠ 这个音源能取到链，写早了会把
+   * 「换了音源还是放不出来」记成有效记录，下次反而优先挑它、白等一轮。
+   */
+  let pendingAudioSource: { musicId: string, apiId: string, apiName: string } | null = null
 
-  // 每一步最多做几次：对齐上游的失败阶梯上限（音质逐级降 / 刷新两次 / 换源一次）
+  // 每一步最多做几次。
+  //   lowerQuality   逐级降（最多 3 档）
+  //   refreshUrl     刷新两次（对齐上游 retryNum < 2）
+  //   switchSource   换音源：实际次数由「装了几个音源」决定，见 hasOtherAudioSource()
+  //   switchPlatform 换平台：一次（一次就会搜遍所有候选平台）
   const STEP_LIMITS: Record<FailoverStep, number> = {
     lowerQuality: 3,
     refreshUrl: 2,
-    switchSource: 1,
+    switchSource: 3,
     switchPlatform: 1,
     playNext: 1,
   }
@@ -247,6 +265,9 @@ export const initUnifiedPlayerController = () => {
     recoveryStartedAt = Date.now()
     stepCounts.clear()
     stepExtended = false
+    // 换音源的「已试过」是跟着歌走的：换歌要允许重新试（这首歌可能需要别的音源）
+    resetSourceSwitchState()
+    pendingAudioSource = null
   }
 
   const handleGuardTick = (waitMs: number) => {
@@ -384,7 +405,7 @@ export const initUnifiedPlayerController = () => {
           }
           // 降音质是「同一个源换档位」，不能带着上一轮的强制换源标记
           stepWaitMs = null
-          clearForceToggle()
+          clearForcePlatformSwitch()
           announceStep('lowerQuality')
           setMusicUrl(onlineInfo, true, nextQuality)
           return true
@@ -396,25 +417,64 @@ export const initUnifiedPlayerController = () => {
           stepCounts.set(step, (stepCounts.get(step) ?? 0) + 1)
           guardLog(`失败链步骤 refreshUrl（第 ${stepCounts.get(step)} 次）`)
           stepWaitMs = null
-          clearForceToggle()
+          clearForcePlatformSwitch()
           announceStep('refreshUrl')
           setMusicUrl(info, true, undefined, true)
           return true
         }
 
-        case 'switchSource':
-        case 'switchPlatform': {
+        case 'switchSource': {
+          // 切换**音源**：换另一个自定义音源脚本（user_api_xxx，见「自定义源管理」），
+          // 同一首歌、同一个平台重新取链。不需要跨平台搜索，也不写回歌单。
+          if (!hasOtherAudioSource(info.id)) {
+            // 没装第二个音源，或都试过了 → 这一步没得做，继续看下一步（通常是换平台）
+            stepCounts.set(step, STEP_LIMITS[step])
+            continue
+          }
           stepCounts.set(step, (stepCounts.get(step) ?? 0) + 1)
-          const isPlatform = step === 'switchPlatform'
-          // 候选平台按哪张顺序表排，由「走到的是哪一步」决定
-          setToggleOrderMode(isPlatform ? 'platform' : 'source')
-          guardLog(`失败链步骤 ${step}`)
-          announceStep(step)
-          // ⚠️ 必须先打「强制换源」标记：
+          guardLog('失败链步骤 switchSource（切换音源）')
+          announceStep('switchSource')
+          // 换音源不是换平台：清掉「强制换平台」标记，否则新音源会在
+          // 「跳过本源去搜别的平台」的分支里白跑一趟，等于没换音源。
+          clearForcePlatformSwitch()
+          // 脚本初始化 + 重新取链，给足时间（聚合源冷启动可能 5~10s）
+          stepWaitMs = 20000
+          const switchMusicId = info.id
+          void (async() => {
+            // 换音源缓存的预热：读盘是异步的，冷启动后几秒内就失败的话
+            // 不等预热会判「没记录」，于是按安装顺序盲试（用户要的是「优先用上次成功的」）
+            await ensureAudioSourceMatchLoaded()
+            const result = await switchToNextAudioSource(switchMusicId)
+            if (global.lx.isPlayedStop) return
+            const cur = playerState.playMusicInfo.musicInfo
+            if (!cur || cur.id !== switchMusicId) return
+            if (result.ok && result.id) {
+              // 记下「这首歌这次是用哪个音源救的」，等真的出声再落缓存
+              pendingAudioSource = { musicId: switchMusicId, apiId: result.id, apiName: result.name ?? result.id }
+              // common.apiSource 已经是新脚本了，用同一首歌重新取链
+              setMusicUrl(cur, true, undefined, true)
+              return
+            }
+            // 切换失败/超时：这一步记为耗尽，立刻推进到下一步（通常是换平台），
+            // 不能等看门狗到期再动 —— 脚本初始化已经把 stepWaitMs 吃掉一半了。
+            pendingAudioSource = null
+            stepCounts.set('switchSource', STEP_LIMITS.switchSource)
+            advanceFailover('source-switch-failed')
+          })()
+          return true
+        }
+
+        case 'switchPlatform': {
+          // 切换**平台**：拿歌名去别的平台搜同名歌（kw/kg/tx…），按用户调的
+          // 平台优先级排序，跳过被取消勾选的平台。这是最贵的一步（要联网搜多个平台）。
+          stepCounts.set(step, (stepCounts.get(step) ?? 0) + 1)
+          guardLog('失败链步骤 switchPlatform（切换平台）')
+          announceStep('switchPlatform')
+          // ⚠️ 必须先打「强制换平台」标记：
           // 不打标记时 setMusicUrl 会先试 meta.toggleMusicInfo 且 allowToggleSource=false，
           // 于是又拿回同一个放不出声的地址 —— 这一步等于空转，正是用户反馈的
           // 「该平台没音质就卡缓冲、换平台根本不发生」。
-          markForceToggle(info.id, isPlatform ? 'platform' : 'source')
+          markForcePlatformSwitch(info.id)
           // 换平台要搜全部候选平台 + 取链，给足 30s，别让下一个 tick 打断
           stepWaitMs = 30000
           // force：闸门可能正压着这首歌（之前那次取链没 settle），不 force 会被挡掉
@@ -487,8 +547,8 @@ export const initUnifiedPlayerController = () => {
     const failedId = playerState.playMusicInfo.musicInfo?.id
     markUnplayable(failedId)
     // 这首歌的换源记录也一并作废：记录指向的平台刚刚已经被证明放不出来，
-    // 留着它下次播放会优先命中同一个死源（见 utils/data/toggleSourceCache）。
-    forgetToggleSource(failedId)
+    // 留着它下次播放会优先命中同一个死源（见 utils/data/platformMatchCache）。
+    forgetPlatformMatch(failedId)
     notePlayFailure()
     if (shouldStopAutoSkip()) {
       guardLog(`连续播放失败达到上限，停止自动跳歌（${reason}）`)
@@ -547,6 +607,8 @@ export const initUnifiedPlayerController = () => {
 
   const resetRecoveryState = () => {
     stepCounts.clear()
+    resetSourceSwitchState()
+    pendingAudioSource = null
     recoveryTrackId = playerState.playMusicInfo.musicInfo?.id ?? ''
     stepExtended = false
     stepWaitMs = null
@@ -675,6 +737,18 @@ export const initUnifiedPlayerController = () => {
             // 真的出声了：把这首歌的「无法播放」标记清掉（之前失败过，这次换源/降级成功了），
             // 否则列表会一直把它画成灰色。
             clearUnplayable(playerState.musicInfo.id)
+            // 这一首是靠「换音源」救回来的话，把「歌曲 → 音源」记下来
+            // （用户 2026-11-18 要求：换音源匹配到歌曲时也要保存）。
+            // 只在真的出声之后写 —— 见 pendingAudioSource 的注释。
+            if (pendingAudioSource && pendingAudioSource.musicId === playerState.musicInfo.id) {
+              rememberAudioSourceMatch(
+                pendingAudioSource.musicId,
+                pendingAudioSource.apiId,
+                pendingAudioSource.apiName,
+              )
+              guardLog(`换音源成功：${pendingAudioSource.apiName}（已记住这首歌的换音源结果）`)
+              pendingAudioSource = null
+            }
             // 连续失败计数清零，恢复「失败就往下跳」的完整兜底预算
             resetPlayFailureGuard()
             setStatusText('')

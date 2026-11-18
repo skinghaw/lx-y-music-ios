@@ -26,11 +26,10 @@ import { requestMsg } from '@/utils/message'
 import { getRandom } from '@/utils/common'
 import { checkIgnoringBatteryOptimization, checkNotificationPermission, debounceBackgroundTimer } from '@/utils/tools'
 import { LIST_IDS } from '@/config/constant'
-import { getFailoverOrderMode, isFailoverSwitchEnabled, normalizeFailoverChain } from '@/config/playStrategy'
-import { setToggleOrderMode } from '@/core/music/toggleOrder'
-import { clearForceToggle, getForceToggleMode, isForceToggle } from '@/core/music/toggleRequest'
-import { writeBackToggleSource } from '@/core/music/toggleWriteBack'
-import { ensureToggleSourceCacheLoaded, getCachedToggleSource } from '@/utils/data/toggleSourceCache'
+import { isPlatformSwitchEnabled, normalizeFailoverChain } from '@/config/playStrategy'
+import { clearForcePlatformSwitch, isForcePlatformSwitch } from '@/core/music/platformSwitch'
+import { writeBackPlatformMatch } from '@/core/music/platformMatchWriteBack'
+import { ensurePlatformMatchLoaded, getCachedPlatformMatch } from '@/utils/data/platformMatchCache'
 import { addListMusics, removeListMusics } from '@/core/list'
 import { addDislikeInfo } from '@/core/dislikeList'
 import { getUnifiedPlaybackState } from '@/plugins/player/engine'
@@ -145,7 +144,7 @@ const diffCurrentMusicInfo = (curMusicInfo: LX.Music.MusicInfo | LX.Download.Lis
  * 后者把「正在播放」也算成「已更改」，导致「播放中刷新同一个 URL」拿到的结果
  * 会在 then 里被当成过期直接丢掉 —— 具体表现就是用户点播放页的音质徽标切档、
  * 或在播放中点换源，地址其实取回来了却什么也没发生（状态条卡在「歌曲链接获取中」）；
- * 自动换源的写回（onToggleSource → writeBackToggleSource）也因此永远不触发，
+ * 自动换平台的写回（onToggleSource → writeBackPlatformMatch）也因此永远不触发，
  * 于是每次重播都要重新换一次源。
  */
 const isStaleMusicLoad = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem): boolean =>
@@ -230,38 +229,35 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   // this.musicInfo.url = await getMusicPlayUrl(targetSong, type)
   setStatusText(global.i18n.t('player__getting_url'))
   addLoadTimeout()
-  // 冷启动后用户往往几秒内就点歌，而换源缓存是异步从磁盘读的：
-  // 不等预热完就判断「有没有换过源」，会得到「没有」→ 又去跨平台搜一遍。
+  // 冷启动后用户往往几秒内就点歌，而换平台缓存是异步从磁盘读的：
+  // 不等预热完就判断「有没有换过平台」，会得到「没有」→ 又去跨平台搜一遍。
   // 用户实测「只有 App 内那一次缓存有效，重启后一样慢」就是这个竞态。
-  await ensureToggleSourceCacheLoaded()
+  await ensurePlatformMatchLoaded()
 
   // const type = getPlayType(settingState.setting['player.isPlayHighQuality'], musicInfo)
-  // 换源开关由「失败处理链」决定：链里只要有 switchSource / switchPlatform 任一步，
-  // 就允许在取地址失败后换到其它平台。排序依据由链里第一个换源步骤决定
-  // （switchSource=参与音源顺序，switchPlatform=平台优先级），见 toggleOrder.ts。
+  // 换**平台**开关由「失败处理链」决定：链里有 switchPlatform 才允许取链失败后
+  // 去搜别的平台的同名歌。换**音源**（switchSource）不走这条路 —— 它只是把
+  // common.apiSource 换成另一个脚本，同一首歌、同一个平台重新取链。
   const failoverChain = normalizeFailoverChain(settingState.setting['player.failoverChain'])
-  const allowToggleSource = isFailoverSwitchEnabled(failoverChain)
-  // 取链层的换源不受「失败链游标」控制，用链里第一个换源步骤的模式作为默认排序依据。
-  // 但**强制换源**（失败链的 switchSource / switchPlatform）会显式指定模式：
-  // 无脑覆盖会把「切换平台」重排成「参与音源顺序」，用户看到的换平台就名不副实。
-  const forceToggle = isForceToggle(musicInfo.id)
-  setToggleOrderMode(getForceToggleMode(musicInfo.id) ?? getFailoverOrderMode(failoverChain))
-  // 本次取链实际换到的源（由 onToggleSource 回调给出）。取链成功后会写回歌单，
+  const allowToggleSource = isPlatformSwitchEnabled(failoverChain)
+  // 本次取链是否被失败链要求「必须换到别的平台」（换音源不会打这个标记）
+  const forceToggle = isForcePlatformSwitch(musicInfo.id)
+  // 本次取链实际换到的平台（由 onToggleSource 回调给出）。取链成功后会写回歌单，
   // 下次播放就不必再从失败的平台重来一遍。
   let toggledTarget: LX.Music.MusicInfoOnline | null = null
 
-  // 强制换源：兜底链要求「换平台」时，不能再用已记录的 toggleMusicInfo
+  // 强制换平台：兜底链要求「换平台」时，不能再用已记录的 toggleMusicInfo
   // （那条路 allowToggleSource=false，会拿回同一个放不出声的地址）。
-  // 见 core/music/toggleRequest.ts 的说明。（标记在上方已读取，见 forceToggle）
+  // 见 core/music/platformSwitch.ts 的说明。（标记在上方已读取，见 forceToggle）
   const baseInfo = 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
-  // 换源结果有两个来源：
+  // 换平台结果有两个来源：
   //   ① 这条歌单记录自己的 meta.toggleMusicInfo（落雪原生「手动换源」写的就是它）；
-  //   ② 全局换源缓存表（跨歌单 / 跨入口命中，见 utils/data/toggleSourceCache）。
-  // 缓存优先：它是「最近一次成功的换源结果」；meta 可能是很久以前写的，那个平台
-  // 现在也放不出来了 —— 那时失败链会 forceToggle 再换一次并覆盖缓存。
-  const cachedToggle = forceToggle ? null : getCachedToggleSource(baseInfo.id, baseInfo.source)
+  //   ② 全局换平台匹配缓存表（跨歌单 / 跨入口命中，见 utils/data/platformMatchCache）。
+  // 缓存优先：它是「最近一次成功的换平台结果」；meta 可能是很久以前写的，那个平台
+  // 现在也放不出来了 —— 那时失败链会强制再换一次并覆盖缓存。
+  const cachedToggle = forceToggle ? null : getCachedPlatformMatch(baseInfo.id, baseInfo.source)
   if (cachedToggle) {
-    guardLog(`换源缓存命中：${baseInfo.id} → ${cachedToggle.source}/${cachedToggle.id}`)
+    guardLog(`换平台缓存命中：${baseInfo.id} → ${cachedToggle.source}/${cachedToggle.id}`)
   }
   const toggleMusicInfo = forceToggle
     ? null
@@ -295,7 +291,7 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
 
     if (toggledTarget) {
       const origin = 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
-      void writeBackToggleSource(origin as LX.Music.MusicInfo, toggledTarget)
+      void writeBackPlatformMatch(origin as LX.Music.MusicInfo, toggledTarget)
     }
     return url
   }).catch(async err => {
@@ -327,7 +323,7 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   // 用 20s 会把一次本来能成功的换源掐断（上游这个位置是 100s 的 loadTimeout）。
   return withPlayUrlDeadline(requestUrl, musicInfo, forceToggle ? 45000 : undefined).finally(() => {
     // 一次性标记：本次取链结束后无论成败都清掉，避免误伤下一次正常取链
-    if (forceToggle) clearForceToggle()
+    if (forceToggle) clearForcePlatformSwitch()
   })
 }
 
@@ -558,7 +554,7 @@ export const switchCurrentMusicSource = (toggled: LX.Music.MusicInfoOnline) => {
     ...origin,
     meta: { ...origin.meta, toggleMusicInfo: toggled },
   } as LX.Music.MusicInfo
-  void writeBackToggleSource(origin, toggled)
+  void writeBackPlatformMatch(origin, toggled)
   // 手动换源后，预加载交接表里那条「原平台的地址」就不能再用了
   clearUrlHandoff(origin.id)
   clearUrlHandoff(toggled.id)

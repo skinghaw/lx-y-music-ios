@@ -9,24 +9,26 @@ import { useSettingValue } from '@/store/setting/hook'
 import { updateSetting } from '@/core/common'
 import { createStyle } from '@/utils/tools'
 import { designRadius, designSpacing } from '@/theme/DesignTokens'
-import { normalizeDisabledSources, normalizeSourceOrder } from '@/config/playStrategy'
+import { normalizeDisabledPlatforms, normalizePlatformOrder } from '@/config/playStrategy'
 import SubTitle from '../../components/SubTitle'
 
-type OrderSettingKey = 'player.toggleSourceOrder' | 'player.platformPriority'
+type OrderSettingKey = 'player.platformOrder'
 
 interface Props {
   titleKey: string
   tipKey: string
   orderSettingKey: OrderSettingKey
   /**
-   * 传入时该列表额外提供勾选框（勾选 = 参与；未勾选 = 不参与）。
-   * 「平台优先级」是纯排序，不需要勾选，因此不传。
+   * 传入时该列表额外提供勾选框（勾选 = 参与换平台；未勾选 = 不参与）。
    */
-  disabledSettingKey?: 'player.toggleSourceDisabled'
+  disabledSettingKey?: 'player.platformDisabled'
 }
 
 /**
- * 有序音源列表：上移 / 下移 / 勾选。
+ * 有序**平台**列表：上移 / 下移 / 勾选。
+ *
+ * 这里排的是音乐平台（kw/kg/tx/wy/mg…），不是「自定义源管理」里的音源脚本。
+ * 音源脚本由 `common.apiSource` 决定、一次只有一个生效，不存在「排序」这回事。
  *
  * 关键点（历史 bug）：旧实现只调用 updateSetting 写设置，再靠 useSettingValue 回读
  * 驱动重渲染。设置值如果因为写入路径、数组引用比较、订阅时机等原因没有触发重渲染，
@@ -41,22 +43,22 @@ export default memo(({ titleKey, tipKey, orderSettingKey, disabledSettingKey }: 
 
   const settingOrder = useSettingValue(orderSettingKey)
   const settingDisabled = useSettingValue(
-    (disabledSettingKey ?? 'player.toggleSourceDisabled') as 'player.toggleSourceDisabled',
+    (disabledSettingKey ?? 'player.platformDisabled') as 'player.platformDisabled',
   )
 
-  const [order, setOrder] = useState<string[]>(() => normalizeSourceOrder(settingOrder))
-  const [disabled, setDisabled] = useState<string[]>(() => normalizeDisabledSources(settingDisabled))
+  const [order, setOrder] = useState<string[]>(() => normalizePlatformOrder(settingOrder))
+  const [disabled, setDisabled] = useState<string[]>(() => normalizeDisabledPlatforms(settingDisabled))
 
   // 外部变化（同步 / 其它页面修改）回灌本地状态；只在真正不同的时候 setState，
   // 避免「本地写 → 设置回读 → 覆盖本地」的抖动
   useEffect(() => {
-    const next = normalizeSourceOrder(settingOrder)
+    const next = normalizePlatformOrder(settingOrder)
     setOrder(prev => prev.join('|') === next.join('|') ? prev : next)
   }, [settingOrder])
 
   useEffect(() => {
     if (!disabledSettingKey) return
-    const next = normalizeDisabledSources(settingDisabled)
+    const next = normalizeDisabledPlatforms(settingDisabled)
     setDisabled(prev => prev.join('|') === next.join('|') ? prev : next)
   }, [settingDisabled, disabledSettingKey])
 

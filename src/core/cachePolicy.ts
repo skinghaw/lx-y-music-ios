@@ -7,8 +7,8 @@
  *   - 只有「拖动进度条」这种会触发重新取链的操作，把这一次的地址存下来，
  *     免得来回拖时反复请求。
  *
- * 注意：这里控制的只是「URL / 歌词」这两类缓存，跟「换源结果」无关 ——
- * 换源成功写的是歌单里 `meta.toggleMusicInfo`（见 core/music/toggleWriteBack.ts），
+ * 注意：这里控制的只是「URL / 歌词」这两类缓存，跟「换平台结果」无关 ——
+ * 换平台成功写的是歌单里 `meta.toggleMusicInfo`（见 core/music/platformMatchWriteBack.ts），
  * 那是用户真正在意、不能被挤占的数据。
  *
  * 单独成一个模块（不 import 任何 store）是为了让 utils/data.ts 能安全引用，

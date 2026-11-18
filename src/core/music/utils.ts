@@ -15,8 +15,8 @@ import { removeData } from '@/plugins/storage'
 import { apis } from '@/utils/musicSdk/api-source'
 import { log } from '@/utils/log'
 import { state as userApiState } from '@/store/userApi'
-import { sortOtherSourceByStrategy } from './toggleOrder'
-import { isForceToggle } from './toggleRequest'
+import { sortPlatformCandidates } from './platformOrder'
+import { isForcePlatformSwitch } from './platformSwitch'
 
 const isEnableUserApiLog = () => global.lx.isEnableUserApiLog
 
@@ -351,7 +351,7 @@ export const getCachedLyricInfo = async(
   return null
 }
 
-export const getOnlineOtherSourceMusicUrlByLocal = async(
+export const getOnlineOtherPlatformMusicUrlByLocal = async(
   musicInfo: LX.Music.MusicInfoLocal,
   isRefresh: boolean,
 ): Promise<{
@@ -378,7 +378,7 @@ export const getOnlineOtherSourceMusicUrlByLocal = async(
   })
 }
 
-export const getOnlineOtherSourceLyricByLocal = async(
+export const getOnlineOtherPlatformLyricByLocal = async(
   musicInfo: LX.Music.MusicInfoLocal,
   isRefresh: boolean,
 ): Promise<{
@@ -438,7 +438,7 @@ export const getOnlineOtherSourceLyricByLocal = async(
   })
 }
 
-export const getOnlineOtherSourcePicByLocal = async(
+export const getOnlineOtherPlatformPicByLocal = async(
   musicInfo: LX.Music.MusicInfoLocal,
 ): Promise<{
   url: string
@@ -594,18 +594,18 @@ export const buildQualityFallbackChain = (
   return [targetQuality, ...rankChain].filter((q, i, arr) => arr.indexOf(q) === i)
 }
 
-export const getOnlineOtherSourceMusicUrl = async({
+export const getOnlineOtherPlatformMusicUrl = async({
   musicInfos,
   quality,
   onToggleSource,
   isRefresh,
-  retryedSource = [],
+  triedPlatforms = [],
 }: {
   musicInfos: LX.Music.MusicInfoOnline[]
   quality?: LX.Quality
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
   isRefresh: boolean
-  retryedSource?: LX.OnlineSource[]
+  triedPlatforms?: LX.OnlineSource[]
 }): Promise<{
   url: string
   musicInfo: LX.Music.MusicInfoOnline
@@ -613,18 +613,18 @@ export const getOnlineOtherSourceMusicUrl = async({
   isFromCache: boolean
 }> => {
   if (!(await global.lx.apiInitPromise[0])) {
-    userApiLog.error('[换源播放] API 未初始化，无法获取播放地址')
+    userApiLog.error('[换平台播放] API 未初始化，无法获取播放地址')
     throw new Error('source init failed')
   }
 
   const musicName = musicInfos[0]?.name || '未知歌曲'
   const musicSinger = musicInfos[0]?.singer || '未知歌手'
-  userApiLog.info('[换源播放] ========== 开始尝试换源获取播放地址 ==========')
-  userApiLog.info(`[换源播放] 目标歌曲: "${musicName}" - "${musicSinger}"`)
-  userApiLog.info(`[换源播放] 可用音源列表: ${musicInfos.map(m => m.source).join(', ')}`)
-  userApiLog.info(`[换源播放] 已尝试过的音源: ${retryedSource.length > 0 ? retryedSource.join(', ') : '无'}`)
-  userApiLog.info(`[换源播放] 请求音质: ${quality || '自动选择'}`)
-  userApiLog.info(`[换源播放] 是否刷新缓存: ${isRefresh}`)
+  userApiLog.info('[换平台播放] ========== 开始尝试换平台获取播放地址 ==========')
+  userApiLog.info(`[换平台播放] 目标歌曲: "${musicName}" - "${musicSinger}"`)
+  userApiLog.info(`[换平台播放] 可用平台列表: ${musicInfos.map(m => m.source).join(', ')}`)
+  userApiLog.info(`[换平台播放] 已尝试过的平台: ${triedPlatforms.length > 0 ? triedPlatforms.join(', ') : '无'}`)
+  userApiLog.info(`[换平台播放] 请求音质: ${quality || '自动选择'}`)
+  userApiLog.info(`[换平台播放] 是否刷新缓存: ${isRefresh}`)
 
   let musicInfo: LX.Music.MusicInfoOnline | null = null
   let itemQuality: LX.Quality | null = null
@@ -632,57 +632,57 @@ export const getOnlineOtherSourceMusicUrl = async({
 
   while ((musicInfo = musicInfos.shift()!)) {
     tryCount++
-    userApiLog.info(`[换源播放] 第 ${tryCount} 次尝试 - 音源: "${musicInfo.source}"`)
-    userApiLog.info(`[换源播放]   歌曲名: "${musicInfo.name}"`)
-    userApiLog.info(`[换源播放]   歌手名: "${musicInfo.singer}"`)
-    userApiLog.info(`[换源播放]   时长: ${musicInfo.interval || '未知'}`)
+    userApiLog.info(`[换平台播放] 第 ${tryCount} 次尝试 - 平台: "${musicInfo.source}"`)
+    userApiLog.info(`[换平台播放]   歌曲名: "${musicInfo.name}"`)
+    userApiLog.info(`[换平台播放]   歌手名: "${musicInfo.singer}"`)
+    userApiLog.info(`[换平台播放]   时长: ${musicInfo.interval || '未知'}`)
 
-    if (retryedSource.includes(musicInfo.source)) {
-      userApiLog.info('[换源播放]   跳过 - 该音源已尝试过')
+    if (triedPlatforms.includes(musicInfo.source)) {
+      userApiLog.info('[换平台播放]   跳过 - 该平台已尝试过')
       continue
     }
-    retryedSource.push(musicInfo.source)
+    triedPlatforms.push(musicInfo.source)
 
     if (!assertApiSupport(musicInfo.source)) {
-      userApiLog.info('[换源播放]   跳过 - 该音源API不支持当前平台')
+      userApiLog.info('[换平台播放]   跳过 - 当前平台没有可用实现')
       continue
     }
 
     const preferredQuality = quality ?? settingState.setting['player.playQuality']
     itemQuality = getPlayQuality(preferredQuality, musicInfo)
-    userApiLog.info(`[换源播放]   用户偏好音质: ${preferredQuality}`)
-    userApiLog.info(`[换源播放]   实际选择音质: ${itemQuality}`)
-    userApiLog.info(`[换源播放]   支持的音质: ${Object.keys(musicInfo.meta._qualitys ?? {}).join(', ')}`)
+    userApiLog.info(`[换平台播放]   用户偏好音质: ${preferredQuality}`)
+    userApiLog.info(`[换平台播放]   实际选择音质: ${itemQuality}`)
+    userApiLog.info(`[换平台播放]   支持的音质: ${Object.keys(musicInfo.meta._qualitys ?? {}).join(', ')}`)
 
     if (preferredQuality !== itemQuality) {
-      userApiLog.info(`[换源播放]   音质降级: ${preferredQuality} -> ${itemQuality}`)
+      userApiLog.info(`[换平台播放]   音质降级: ${preferredQuality} -> ${itemQuality}`)
     }
 
-    userApiLog.info('[换源播放]   选择该音源进行尝试')
+    userApiLog.info('[换平台播放]   选择该平台进行尝试')
     onToggleSource(musicInfo)
     break
   }
 
   if (!musicInfo) {
-    userApiLog.error('[换源播放] ========== 换源失败 ==========')
-    userApiLog.error('[换源播放] 所有音源均已尝试，无法获取播放地址')
-    userApiLog.error(`[换源播放] 歌曲: "${musicName}" - "${musicSinger}"`)
-    userApiLog.error(`[换源播放] 尝试过的音源: ${retryedSource.join(', ')}`)
+    userApiLog.error('[换平台播放] ========== 换平台失败 ==========')
+    userApiLog.error('[换平台播放] 所有候选平台均已尝试，无法获取播放地址')
+    userApiLog.error(`[换平台播放] 歌曲: "${musicName}" - "${musicSinger}"`)
+    userApiLog.error(`[换平台播放] 尝试过的平台: ${triedPlatforms.join(', ')}`)
     throw new Error(global.i18n.t('toggle_source_failed'))
   }
 
   if (!itemQuality) {
-    userApiLog.error('[换源播放] ========== 换源失败 ==========')
-    userApiLog.error('[换源播放] 无法确定可用音质')
+    userApiLog.error('[换平台播放] ========== 换平台失败 ==========')
+    userApiLog.error('[换平台播放] 无法确定可用音质')
     throw new Error(global.i18n.t('toggle_source_failed'))
   }
 
   const cachedUrl = await getStoreMusicUrl(musicInfo, itemQuality)
   if (cachedUrl && !isRefresh) {
-    userApiLog.info('[换源播放]   命中缓存，直接返回播放地址')
-    userApiLog.info('[换源播放] ========== 换源成功 ==========')
-    userApiLog.info(`[换源播放] 最终音源: "${musicInfo.source}"`)
-    userApiLog.info(`[换源播放] 音质: ${itemQuality}`)
+    userApiLog.info('[换平台播放]   命中缓存，直接返回播放地址')
+    userApiLog.info('[换平台播放] ========== 换平台成功 ==========')
+    userApiLog.info(`[换平台播放] 最终平台: "${musicInfo.source}"`)
+    userApiLog.info(`[换平台播放] 音质: ${itemQuality}`)
     return { url: cachedUrl, musicInfo, quality: itemQuality, isFromCache: true }
   }
 
@@ -692,7 +692,7 @@ export const getOnlineOtherSourceMusicUrl = async({
     }
 
     const currentQuality = qualities[0]
-    userApiLog.info(`[换源播放]   尝试音质: ${currentQuality}`)
+    userApiLog.info(`[换平台播放]   尝试音质: ${currentQuality}`)
 
     let reqPromise
     try {
@@ -701,26 +701,26 @@ export const getOnlineOtherSourceMusicUrl = async({
         currentQuality,
       ).promise
     } catch (err: any) {
-      userApiLog.error(`[换源播放]   API调用失败: ${err?.message || err}`)
+      userApiLog.error(`[换平台播放]   API调用失败: ${err?.message || err}`)
       reqPromise = Promise.reject(err)
     }
 
     return reqPromise
       .then((result: { url: string, type: LX.Quality }) => {
-        userApiLog.info('[换源播放]   请求成功，获取到播放地址')
-        userApiLog.info(`[换源播放]   播放地址长度: ${result.url.length} 字符`)
-        userApiLog.info(`[换源播放]   实际音质: ${result.type}`)
+        userApiLog.info('[换平台播放]   请求成功，获取到播放地址')
+        userApiLog.info(`[换平台播放]   播放地址长度: ${result.url.length} 字符`)
+        userApiLog.info(`[换平台播放]   实际音质: ${result.type}`)
         return result
       })
       .catch(async(err: any) => {
         if (err.message == requestMsg.tooManyRequests) {
-          userApiLog.error('[换源播放]   请求失败 - 请求过于频繁')
+          userApiLog.error('[换平台播放]   请求失败 - 请求过于频繁')
           throw err
         }
-        userApiLog.error(`[换源播放]   音质 ${currentQuality} 请求失败: ${err?.message || err}`)
+        userApiLog.error(`[换平台播放]   音质 ${currentQuality} 请求失败: ${err?.message || err}`)
 
         if (qualities.length > 1) {
-          userApiLog.info('[换源播放]   尝试更低音质...')
+          userApiLog.info('[换平台播放]   尝试更低音质...')
           return tryGetMusicUrlWithFallback(qualities.slice(1))
         }
 
@@ -731,28 +731,28 @@ export const getOnlineOtherSourceMusicUrl = async({
   const availableQualities = Object.keys(musicInfo.meta._qualitys ?? {}) as LX.Quality[]
   const fallbackQualities = buildQualityFallbackChain(itemQuality, availableQualities)
 
-  userApiLog.info('[换源播放]   未命中缓存，发起网络请求获取播放地址')
+  userApiLog.info('[换平台播放]   未命中缓存，发起网络请求获取播放地址')
 
   return tryGetMusicUrlWithFallback(fallbackQualities)
     .then(({ url, type }) => {
-      userApiLog.info('[换源播放] ========== 换源成功 ==========')
-      userApiLog.info(`[换源播放] 最终音源: "${musicInfo.source}"`)
-      userApiLog.info(`[换源播放] 歌曲: "${musicInfo.name}" - "${musicInfo.singer}"`)
-      userApiLog.info(`[换源播放] 音质: ${type}`)
+      userApiLog.info('[换平台播放] ========== 换平台成功 ==========')
+      userApiLog.info(`[换平台播放] 最终平台: "${musicInfo.source}"`)
+      userApiLog.info(`[换平台播放] 歌曲: "${musicInfo.name}" - "${musicInfo.singer}"`)
+      userApiLog.info(`[换平台播放] 音质: ${type}`)
       return { musicInfo, url, quality: type, isFromCache: false }
     })
     .catch(async(err: any) => {
       if (err.message == requestMsg.tooManyRequests) {
         throw err
       }
-      userApiLog.error('[换源播放]   该音源所有音质均尝试失败')
-      userApiLog.info('[换源播放]   尝试下一个音源...')
-      return getOnlineOtherSourceMusicUrl({
+      userApiLog.error('[换平台播放]   该平台所有音质均尝试失败')
+      userApiLog.info('[换平台播放]   尝试下一个平台...')
+      return getOnlineOtherPlatformMusicUrl({
         musicInfos,
         quality,
         onToggleSource,
         isRefresh,
-        retryedSource,
+        triedPlatforms,
       })
     })
 }
@@ -804,7 +804,7 @@ export const handleGetOnlineMusicUrl = async({
 
   userApiLog.info('[在线播放] ========== 开始获取播放地址 ==========')
   userApiLog.info(`[在线播放] 歌曲: "${musicInfo.name}" - "${musicInfo.singer}"`)
-  userApiLog.info(`[在线播放] 音源: "${musicInfo.source}"`)
+  userApiLog.info(`[在线播放] 平台: "${musicInfo.source}"`)
   userApiLog.info(`[在线播放] 音乐ID: "${musicInfo.id}"`)
   userApiLog.info(`[在线播放] 时长: ${musicInfo.interval || '未知'}`)
 
@@ -843,11 +843,11 @@ export const handleGetOnlineMusicUrl = async({
     userApiLog.info(`[在线播放] 音质降级: ${preferredQuality} -> ${targetQuality}`)
   }
   userApiLog.info(`[在线播放] 是否刷新缓存: ${isRefresh}`)
-  userApiLog.info(`[在线播放] 是否允许换源: ${allowToggleSource}`)
+  userApiLog.info(`[在线播放] 是否允许换平台: ${allowToggleSource}`)
 
   const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
-  // 强制换源要跳过缓存：缓存里存的正是这个放不出声的源取回的地址
-  const forceToggle = isForceToggle(musicInfo.id)
+  // 强制换平台要跳过缓存：缓存里存的正是这个放不出声的源取回的地址
+  const forceToggle = isForcePlatformSwitch(musicInfo.id)
   if (cachedUrl && !isRefresh && !forceToggle) {
     userApiLog.info('[在线播放] 命中缓存，直接返回播放地址')
     userApiLog.info('[在线播放] ========== 获取成功 ==========')
@@ -904,7 +904,7 @@ export const handleGetOnlineMusicUrl = async({
    *   ② 失败链明确要求「换平台」（forceToggle）—— 此时本源能返回地址但放不出声，
    *      不跳过就永远在原地打转。
    */
-  const toggleToOtherSource = async(err: any) => {
+  const toggleToOtherPlatform = async(err: any) => {
     if (!allowToggleSource) {
       throw err
     }
@@ -913,54 +913,54 @@ export const handleGetOnlineMusicUrl = async({
       throw err
     }
 
-    userApiLog.info('[在线播放] 尝试切换到其他音源...')
+    userApiLog.info('[在线播放] 尝试切换到其他平台...')
     onToggleSource()
 
     return getOtherSource(musicInfo).then(async(_otherSource) => {
       // 按用户设置的「参与音源顺序 / 平台优先级」重排候选（上游顺序不可控）
-      const otherSource = sortOtherSourceByStrategy(_otherSource)
-      userApiLog.info(`[在线播放] 搜索到 ${otherSource.length} 个其他音源（已按策略排序）`)
+      const otherSource = sortPlatformCandidates(_otherSource)
+      userApiLog.info(`[在线播放] 搜索到 ${otherSource.length} 个其他平台（已按平台优先级排序）`)
       if (otherSource.length > 0) {
-        userApiLog.info('[在线播放] 搜索到的音源列表:')
+        userApiLog.info('[在线播放] 搜索到的平台列表:')
         otherSource.forEach((item, index) => {
           userApiLog.info(`[在线播放]   ${index + 1}. ${item.source} - "${item.name}" - "${item.singer}"`)
         })
-        return getOnlineOtherSourceMusicUrl({
+        return getOnlineOtherPlatformMusicUrl({
           musicInfos: [...otherSource],
           onToggleSource,
           quality,
           isRefresh,
-          retryedSource: [musicInfo.source],
+          triedPlatforms: [musicInfo.source],
         })
       }
       userApiLog.error('[在线播放] ========== 获取失败 ==========')
-      userApiLog.error('[在线播放] 未找到其他可用音源')
+      userApiLog.error('[在线播放] 未找到其他可用平台')
       throw err
     })
   }
 
   if (forceToggle) {
-    userApiLog.info('[在线播放] 强制换源标记命中：跳过当前音源，直接换平台')
-    return toggleToOtherSource(new Error('force toggle'))
+    userApiLog.info('[在线播放] 强制换平台标记命中：跳过当前平台，直接换平台')
+    return toggleToOtherPlatform(new Error('force toggle'))
   }
 
   return tryGetMusicUrlWithFallback(fallbackQualities)
     .then(({ url, type }) => {
       return { musicInfo, url, quality: type, isFromCache: false }
     })
-    .catch(toggleToOtherSource)
+    .catch(toggleToOtherPlatform)
 }
 
-export const getOnlineOtherSourcePicUrl = async({
+export const getOnlineOtherPlatformPicUrl = async({
   musicInfos,
   onToggleSource,
   isRefresh,
-  retryedSource = [],
+  triedPlatforms = [],
 }: {
   musicInfos: LX.Music.MusicInfoOnline[]
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
   isRefresh: boolean
-  retryedSource?: LX.OnlineSource[]
+  triedPlatforms?: LX.OnlineSource[]
 }): Promise<{
   url: string
   musicInfo: LX.Music.MusicInfoOnline
@@ -969,8 +969,8 @@ export const getOnlineOtherSourcePicUrl = async({
   let musicInfo: LX.Music.MusicInfoOnline | null = null
 
   while ((musicInfo = musicInfos.shift()!)) {
-    if (retryedSource.includes(musicInfo.source)) continue
-    retryedSource.push(musicInfo.source)
+    if (triedPlatforms.includes(musicInfo.source)) continue
+    triedPlatforms.push(musicInfo.source)
     // if (!assertApiSupport(musicInfo.source)) continue
     console.log(
       'try toggle to: ',
@@ -992,14 +992,14 @@ export const getOnlineOtherSourcePicUrl = async({
   } catch (err: any) {
     reqPromise = Promise.reject(err)
   }
-  // retryedSource.includes(musicInfo.source)
+  // triedPlatforms.includes(musicInfo.source)
   return reqPromise
     .then((url: string) => {
       return { musicInfo, url, isFromCache: false }
     })
     .catch(async(err: any) => {
       console.log(err)
-      return getOnlineOtherSourcePicUrl({ musicInfos, onToggleSource, isRefresh, retryedSource })
+      return getOnlineOtherPlatformPicUrl({ musicInfos, onToggleSource, isRefresh, triedPlatforms })
     })
 }
 
@@ -1040,11 +1040,11 @@ export const handleGetOnlinePicUrl = async({
       return getOtherSource(musicInfo).then(async(otherSource) => {
         // console.log('find otherSource', otherSource.length)
         if (otherSource.length) {
-          return getOnlineOtherSourcePicUrl({
+          return getOnlineOtherPlatformPicUrl({
             musicInfos: [...otherSource],
             onToggleSource,
             isRefresh,
-            retryedSource: [musicInfo.source],
+            triedPlatforms: [musicInfo.source],
           })
         }
         throw err
@@ -1052,16 +1052,16 @@ export const handleGetOnlinePicUrl = async({
     })
 }
 
-export const getOnlineOtherSourceLyricInfo = async({
+export const getOnlineOtherPlatformLyricInfo = async({
   musicInfos,
   onToggleSource,
   isRefresh,
-  retryedSource = [],
+  triedPlatforms = [],
 }: {
   musicInfos: LX.Music.MusicInfoOnline[]
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
   isRefresh: boolean
-  retryedSource?: LX.OnlineSource[]
+  triedPlatforms?: LX.OnlineSource[]
 }): Promise<{
   lyricInfo: LX.Music.LyricInfo | LX.Player.LyricInfo
   musicInfo: LX.Music.MusicInfoOnline
@@ -1070,8 +1070,8 @@ export const getOnlineOtherSourceLyricInfo = async({
   let musicInfo: LX.Music.MusicInfoOnline | null = null
 
   while ((musicInfo = musicInfos.shift()!)) {
-    if (retryedSource.includes(musicInfo.source)) continue
-    retryedSource.push(musicInfo.source)
+    if (triedPlatforms.includes(musicInfo.source)) continue
+    triedPlatforms.push(musicInfo.source)
     // if (!assertApiSupport(musicInfo.source)) continue
     console.log(
       'try toggle to: ',
@@ -1097,7 +1097,7 @@ export const getOnlineOtherSourceLyricInfo = async({
   } catch (err: any) {
     reqPromise = Promise.reject(err)
   }
-  // retryedSource.includes(musicInfo.source)
+  // triedPlatforms.includes(musicInfo.source)
   return reqPromise
     .then(async(lyricInfo: LX.Music.LyricInfo) => {
       return existTimeExp.test(lyricInfo.lyric)
@@ -1110,7 +1110,7 @@ export const getOnlineOtherSourceLyricInfo = async({
     })
     .catch(async(err: any) => {
       console.log(err)
-      return getOnlineOtherSourceLyricInfo({ musicInfos, onToggleSource, isRefresh, retryedSource })
+      return getOnlineOtherPlatformLyricInfo({ musicInfos, onToggleSource, isRefresh, triedPlatforms })
     })
 }
 
@@ -1159,11 +1159,11 @@ export const handleGetOnlineLyricInfo = async({
       return getOtherSource(musicInfo).then(async(otherSource) => {
         // console.log('find otherSource', otherSource.length)
         if (otherSource.length) {
-          return getOnlineOtherSourceLyricInfo({
+          return getOnlineOtherPlatformLyricInfo({
             musicInfos: [...otherSource],
             onToggleSource,
             isRefresh,
-            retryedSource: [musicInfo.source],
+            triedPlatforms: [musicInfo.source],
           })
         }
         throw err

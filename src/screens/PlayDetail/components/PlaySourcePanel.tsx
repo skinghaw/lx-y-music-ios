@@ -15,7 +15,7 @@ import { switchCurrentMusicSource } from '@/core/player/player'
 import { onOpenPlayPanel } from '@/core/player/playPanels'
 
 /**
- * 播放页「歌曲换源」底部面板（2026-11-09 用户需求：点平台徽标手动换源）。
+ * 播放页「歌曲换平台」底部面板（2026-11-09 用户需求：点平台徽标手动换源）。
  *
  * 与列表页的换源弹窗（Mylist/MusicList/MusicToggleModal）的区别：
  *   - 这里只服务「正在播放的这一首」，选中即**立即播放**（不需要先加进稍后播放再跳）；

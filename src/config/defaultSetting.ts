@@ -1,7 +1,6 @@
 import {
   DEFAULT_FAILOVER_CHAIN,
-  DEFAULT_PLATFORM_PRIORITY,
-  DEFAULT_SOURCE_ORDER,
+  DEFAULT_PLATFORM_ORDER,
   type PlayStrategy,
 } from './playStrategy'
 
@@ -116,7 +115,7 @@ const defaultSetting: LX.AppSetting = {
   // 连续「播放失败 → 自动跳下一首」的上限（60s 窗口内）。0 = 不限制。
   // 没网时避免一首接一首把整张歌单跳空（见 core/player/autoSkipGuard.ts）。
   'player.failoverSkipLimit': 4,
-  // 单首歌曲「取播放地址」的总时长上限（秒）。到点按失败处理，交给换源 / 降音质 /
+  // 单首歌曲「取播放地址」的总时长上限（秒）。到点按失败处理，交给换音源 / 换平台 / 降音质 /
   // 跳下一首 —— 旧实现没有任何总超时，个别歌会一直卡在「缓冲中」（见 core/player/player.ts）。
   'player.playUrlTimeout': 20,
   // 失败处理链**每一步**的等待时长（秒）：动作下发后这么久还没出声，就判定这一步失败、
@@ -128,19 +127,18 @@ const defaultSetting: LX.AppSetting = {
   'player.playStrategy': 'toggleSource' as PlayStrategy,
   // 失败处理链的**执行顺序**（数组顺序即尝试顺序，元素见 FailoverStep）。
   // 用户可在「设置 → 播放设置 → 播放失败时处理策略」里上移/下移/删掉某一步。
-  // 默认：先换源 → 再降音质 → 最后下一首。
+  // 默认：先降音质 → 刷新地址 → 换音源 → 换平台 → 最后下一首。
   'player.failoverChain': [...DEFAULT_FAILOVER_CHAIN],
   // 缓存策略：**默认缓存播放地址**（2026-11-16 用户要求：记住匹配到的地址，点一下秒播）。
   // 地址带 30 分钟 TTL + 800 条上限 + 过期清理，见 utils/musicUrlCache.ts；
   // 歌词仍然默认不缓存（每次现取）。想省存储可在设置里各自关掉。
   'player.cacheMusicUrl': true,
   'player.cacheLyric': false,
-  // 参与自动换源的音源顺序（数组顺序即尝试顺序）
-  'player.toggleSourceOrder': [...DEFAULT_SOURCE_ORDER],
-  // 上述列表里未勾选的音源（不参与换源）
-  'player.toggleSourceDisabled': [] as string[],
-  // 自动换平台的平台优先级顺序
-  'player.platformPriority': [...DEFAULT_PLATFORM_PRIORITY],
+  // 「换平台」用的**平台**顺序（数组顺序即尝试顺序；这里说的是 kw/kg/tx… 音乐平台，
+  // 不是「自定义源管理」里的音源脚本 —— 后者由 common.apiSource 决定）
+  'player.platformOrder': [...DEFAULT_PLATFORM_ORDER],
+  // 上述列表里未勾选的平台（不参与换平台）
+  'player.platformDisabled': [] as string[],
   'player.soundEffect.enabled': false,
   'player.soundEffect.preset': 'none',
   'player.soundEffect.convolution.fileName': '',

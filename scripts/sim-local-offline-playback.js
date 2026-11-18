@@ -1,19 +1,19 @@
 /**
  * sim-local-offline-playback.js
  *
- * 「本地歌只播本地」+「换源缓存要能跨启动生效」契约（2026-11-15 用户反馈）。
+ * 「本地歌只播本地」+「换平台缓存要能跨启动生效」契约（2026-11-15 用户反馈）。
  *
  * 三条用户可感知的症状：
  *   ① 歌单里明明是 local，播放时却去网上搜了一首别的歌播出来（音质/时长/版本都变了）；
  *   ② 本地文件其实还在，只是 iOS 沙盒容器 UUID 变了导致旧绝对路径失效 ——
  *      旧实现把「路径失效」当成「文件不存在」，于是转去联网匹配；
- *   ③ 换源缓存（原歌 → 换到的平台）在 App 内有效，重启后就失效：落盘用的是普通
+ *   ③ 换平台缓存（原歌 → 换到的平台）在 App 内有效，重启后就失效：落盘用的是普通
  *      setTimeout 节流，切后台被系统冻结；冷启动时也没等缓存从磁盘读完就开始判断。
  *
  * 断言：
  *   A. local / 下载源默认不联网回退；只有显式 allowOnlineFallback 的源（汽水）才允许
  *   B. 本地路径解析带「/Documents/ 之后重接到当前容器」的自愈
- *   C. 换源缓存：写入用 BackgroundTimer、进后台/退出立即 flush、取链前 await 预热
+ *   C. 换平台缓存：写入用 BackgroundTimer、进后台/退出立即 flush、取链前 await 预热
  *
  * 运行：node scripts/sim-local-offline-playback.js
  */
@@ -25,7 +25,7 @@ const ROOT = path.resolve(__dirname, '..')
 const FILES = {
   localPlay: 'src/core/music/localPlay.ts',
   musicIndex: 'src/core/music/index.ts',
-  cache: 'src/utils/data/toggleSourceCache.ts',
+  cache: 'src/utils/data/platformMatchCache.ts',
   player: 'src/core/player/player.ts',
   controller: 'src/plugins/player/controller.ts',
 }
@@ -68,22 +68,22 @@ const invariants = (files) => {
   // —— C. 换源缓存跨启动 ——
   const cache = files.cache
   if (!/BackgroundTimer\.setTimeout/.test(cache)) {
-    reasons.push('换源缓存节流仍用普通 setTimeout（切后台被冻结，记录永远不落盘）')
+    reasons.push('换平台缓存节流仍用普通 setTimeout（切后台被冻结，记录永远不落盘）')
   }
-  if (!/AppState\.addEventListener\('change'/.test(cache) || !/flushToggleSourceCacheNow/.test(cache)) {
-    reasons.push('换源缓存没有在 App 进后台时立即落盘')
+  if (!/AppState\.addEventListener\('change'/.test(cache) || !/flushPlatformMatchCacheNow/.test(cache)) {
+    reasons.push('换平台缓存没有在 App 进后台时立即落盘')
   }
-  if (!/ensureToggleSourceCacheLoaded/.test(cache) || !/export const ensureToggleSourceCacheLoaded/.test(cache)) {
-    reasons.push('换源缓存没有提供「等预热完成」的入口（冷启动会误判未命中）')
+  if (!/ensurePlatformMatchLoaded/.test(cache) || !/export const ensurePlatformMatchLoaded/.test(cache)) {
+    reasons.push('换平台缓存没有提供「等预热完成」的入口（冷启动会误判未命中）')
   }
-  if (!/await ensureToggleSourceCacheLoaded\(\)/.test(files.player)) {
-    reasons.push('取链前没有 await 换源缓存预热（重启后第一次播放一定重新搜索）')
+  if (!/await ensurePlatformMatchLoaded\(\)/.test(files.player)) {
+    reasons.push('取链前没有 await 换平台缓存预热（重启后第一次播放一定重新搜索）')
   }
-  if (!/flushToggleSourceCacheNow/.test(files.controller)) {
-    reasons.push('退出 App 前没有 flush 换源缓存（换源后立刻退出会丢记录）')
+  if (!/flushPlatformMatchCacheNow/.test(files.controller)) {
+    reasons.push('退出 App 前没有 flush 换平台缓存（换平台后立刻退出会丢记录）')
   }
-  if (!/getCachedToggleSource\(baseInfo\.id/.test(files.player)) {
-    reasons.push('取链没有按「歌曲 id + 原平台」查换源缓存')
+  if (!/getCachedPlatformMatch\(baseInfo\.id/.test(files.player)) {
+    reasons.push('取链没有按「歌曲 id + 原平台」查换平台缓存')
   }
 
   return reasons
@@ -143,20 +143,20 @@ checkCase('去掉沙盒路径自愈（症状②）', {
   localPlay: tamper(REAL.localPlay, "const marker = '/Documents/'", "const marker = '/DocumentsX/'"),
 }, '路径自愈')
 
-checkCase('换源缓存退回普通 setTimeout（症状③）', {
+checkCase('换平台缓存退回普通 setTimeout（症状③）', {
   cache: tamper(REAL.cache, 'flushTimer = BackgroundTimer.setTimeout(', 'flushTimer = setTimeout('),
 }, '切后台被冻结')
 
 checkCase('取链不再等待缓存预热（症状③）', {
-  player: tamper(REAL.player, 'await ensureToggleSourceCacheLoaded()\n', ''),
-}, '没有 await 换源缓存预热')
+  player: tamper(REAL.player, 'await ensurePlatformMatchLoaded()\n', ''),
+}, '没有 await 换平台缓存预热')
 
 const missed = cases.filter(([, ok]) => !ok)
 
 console.log('=== sim-local-offline-playback ===\n')
 console.log('[源码不变量]')
 const realReasons = invariants(REAL)
-if (!realReasons.length) console.log('  PASS 本地歌不联网 / 路径自愈 / 换源缓存跨启动 全部就位')
+if (!realReasons.length) console.log('  PASS 本地歌不联网 / 路径自愈 / 换平台缓存跨启动 全部就位')
 else realReasons.forEach((r) => console.log('  FAIL ' + r))
 
 console.log('\n[行为模型]')

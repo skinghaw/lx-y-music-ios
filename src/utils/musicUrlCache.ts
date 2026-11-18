@@ -21,7 +21,7 @@ import { log } from '@/utils/log'
  *   3) **索引**：单独存一份 `@music_url_index_v1`（键 → 时间），启动时据此批量清理
  *      过期条目，不必逐个 key 读内容。
  *
- * 与「换源匹配缓存」（utils/data/toggleSourceCache）的分工：
+ * 与「换源匹配缓存」（utils/data/platformMatchCache）的分工：
  *   - 换源表回答「这首歌该去哪个平台」（长期有效，用户真正在意的数据）；
  *   - 这里回答「那个平台的地址是什么」（短命、可随时重取）。
  */

@@ -52,8 +52,13 @@ export const storageDataPrefix = {
   // 播放地址缓存的索引（键 → 写入时间），用于跨启动清理过期条目，见 utils/musicUrlCache.ts
   musicUrlIndex: '@music_url_index_v1',
   musicOtherSource: '@music_other_source__',
-  // 换源结果表（原歌曲 id → 换到的平台歌曲），见 utils/data/toggleSourceCache.ts
-  toggleSourceCache: '@toggle_source_cache_v1',
+  // 「换平台匹配」结果表（原歌曲 id → 换到的**平台**歌曲），见 utils/data/platformMatchCache.ts
+  platformMatchCache: '@platform_match_cache_v1',
+  // 「换音源」成功记录（歌曲 id → 救活它的音源脚本 id），见 utils/data/audioSourceMatchCache.ts
+  audioSourceMatchCache: '@audio_source_match_cache_v1',
+  // 旧键（2026-11-18 之前叫「换源缓存」）：只用于一次性迁移，见 platformMatchCache.ts。
+  // 迁移完成后会删掉，保留常量是为了别让老数据变成孤儿。
+  toggleSourceCacheLegacy: '@toggle_source_cache_v1',
   // 「播不出来」标记（id → 最近失败时间），见 core/player/unplayable.ts。
   // 与换源缓存同属「提速索引」：清理缓存不碰，只有用户主动清。
   unplayable: '@unplayable_tracks_v1',

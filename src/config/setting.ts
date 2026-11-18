@@ -5,6 +5,7 @@ import settingState from '@/store/setting/state'
 import { exitApp, tipDialog } from '@/utils/tools'
 import migrateSetting from './migrateSetting'
 import { migrateMetaData, migrateListData } from './migrate'
+import { DEFAULT_PLATFORM_ORDER } from './playStrategy'
 
 const primitiveType = ['string', 'boolean', 'number']
 const checkPrimitiveType = (val: any): boolean => val === null || primitiveType.includes(typeof val)
@@ -22,7 +23,7 @@ const arraysEqual = (a: any[], b: any[]): boolean => {
 // 重启也还是旧值。新增数组/对象型设置时必须同步加到这里。
 // （2026-11-09 踩坑：player.failoverChain 漏加，导致「失败处理顺序」怎么点都调不动，
 //   看起来像写死的逻辑。）
-const DEEP_KEYS = ['common.navStatus', 'common.navOrder', 'common.sectionExpandedStatus', 'search.enabledSources', 'common.navFlatOrder', 'common.discoveryPlatformOrder', 'list.myListVisibility', 'player.toggleSourceOrder', 'player.toggleSourceDisabled', 'player.platformPriority', 'player.failoverChain']
+const DEEP_KEYS = ['common.navStatus', 'common.navOrder', 'common.sectionExpandedStatus', 'search.enabledSources', 'common.navFlatOrder', 'common.discoveryPlatformOrder', 'list.myListVisibility', 'player.platformOrder', 'player.platformDisabled', 'player.toggleSourceOrder', 'player.toggleSourceDisabled', 'player.platformPriority', 'player.failoverChain']
 
 const mergeSetting = (
   originSetting: LX.AppSetting,
@@ -141,6 +142,50 @@ export const initSetting = async() => {
     setting['player.startupAutoPlay'] = false
   }
   if (setting) setting['player.startupAutoPlay.legacyReset'] = true
+
+  // ── 「音源 / 平台」概念纠正的一次性数据迁移（2026-11-18）────────────────────
+  //
+  // 旧版把「换到别的音乐平台」叫作「换源」，而且搞了两张顺序表：
+  //   player.toggleSourceOrder  「参与自动换源的音源」（其实是平台）
+  //   player.platformPriority   「平台优先级」（也是平台）
+  // 新版只有一张「平台顺序」表（player.platformOrder）+ 一个禁用集合
+  // （player.platformDisabled）。这里把用户的排序意图完整搬过来：
+  //   - 那张「平台优先级」如果被调过（不等于默认顺序），以它为准（它是更近的入口）；
+  //   - 否则用「参与音源顺序」；
+  //   - 禁用集合从 toggleSourceDisabled 继承。
+  // 旧键本身保留不删：它们是 DEEP_KEYS 白名单里的老键，删了反而会让
+  // mergeSetting 把「键不存在」当成异常路径。
+  if (setting && setting['player.platformOrder'] === undefined) {
+    const pickArray = (v: unknown): string[] =>
+      Array.isArray(v) ? v.filter((item): item is string => typeof item === 'string') : []
+    const isDefaultOrder = (arr: string[]) =>
+      arr.length === DEFAULT_PLATFORM_ORDER.length &&
+      arr.every((item, index) => item === DEFAULT_PLATFORM_ORDER[index])
+    const priority = pickArray(setting['player.platformPriority'])
+    const legacyOrder = pickArray(setting['player.toggleSourceOrder'])
+    setting['player.platformOrder'] = priority.length && !isDefaultOrder(priority)
+      ? priority
+      : (legacyOrder.length ? legacyOrder : [...DEFAULT_PLATFORM_ORDER])
+    const legacyDisabled = pickArray(setting['player.toggleSourceDisabled'])
+    if (legacyDisabled.length) setting['player.platformDisabled'] = legacyDisabled
+  }
+
+  // 失败链语义变更：老的 `switchSource` 其实是「换平台」。
+  // 如果用户当年把 `switchPlatform` 那一步取消勾选过，按新语义他就彻底没有
+  // 「换平台」这一步了 —— 那是语义变更带来的意外，不是他的本意。
+  // 这里补一次（只补一次，之后用户再删就是他自己的选择）。
+  if (setting && setting['player.failoverChain.semanticsV2'] !== true) {
+    const chain = Array.isArray(setting['player.failoverChain']) ? setting['player.failoverChain'] : []
+    if (chain.includes('switchSource') && !chain.includes('switchPlatform')) {
+      const idx = chain.indexOf('switchSource')
+      setting['player.failoverChain'] = [
+        ...chain.slice(0, idx + 1),
+        'switchPlatform',
+        ...chain.slice(idx + 1),
+      ]
+    }
+    setting['player.failoverChain.semanticsV2'] = true
+  }
 
   // 「缓存播放地址」默认值从 false 改成 true（2026-11-16 用户要求：记住匹配到的地址，
   // 点一下秒播）。存量用户的设置里已经写着 false，光改 defaultSetting 对他们无效 ——

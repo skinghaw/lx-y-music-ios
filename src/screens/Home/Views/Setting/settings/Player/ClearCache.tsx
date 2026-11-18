@@ -14,7 +14,8 @@ import { getAppCacheSize, clearAppCache, enforceCacheLimit, getAudioCacheSize, c
 import { clearLyric, clearMusicUrl, clearOtherSource, getMetaCache } from '@/utils/data'
 import { clearSonglistDetailCache, getSonglistDetailCacheSummary } from '@/utils/data/songlistDetail'
 import { clearPlaylistIndexCache, getPlaylistIndexCacheSummary } from '@/utils/data/playlistIndex'
-import { clearToggleSourceCache, getToggleSourceCacheCount } from '@/utils/data/toggleSourceCache'
+import { clearPlatformMatchCache, getPlatformMatchCacheCount } from '@/utils/data/platformMatchCache'
+import { clearAudioSourceMatchCache, getAudioSourceMatchCacheCount } from '@/utils/data/audioSourceMatchCache'
 import { getUnplayableCount, resetUnplayable } from '@/core/player/unplayable'
 
 // 缓存大小上限预设（MB，0 = 不限制）
@@ -57,7 +58,7 @@ const CacheRow = ({ label, action, disabled, onPress }: {
  * 2) 歌单缓存（本地保存的歌单整表，见 utils/data/songlistDetail）
  * 3) 歌曲 URL 缓存（storage）
  * 4) 歌词缓存（storage）
- * 5) 换源歌曲信息缓存（storage）
+ * 5) 换平台歌曲信息缓存（storage）
  *
  * 此前 3/4/5 分散在「其他设置 - 其他缓存管理」里，歌单缓存则完全没有入口；
  * 现已统一收口到本面板，「其他设置」不再保留缓存入口。
@@ -81,6 +82,8 @@ export default memo(() => {
   const [playlistIndexCleaning, setPlaylistIndexCleaning] = useState(false)
   const [toggleCacheCount, setToggleCacheCount] = useState(0)
   const [toggleCleaning, setToggleCleaning] = useState(false)
+  const [audioSourceCacheCount, setAudioSourceCacheCount] = useState(0)
+  const [audioSourceCleaning, setAudioSourceCleaning] = useState(false)
   const [unplayableCount, setUnplayableCount] = useState(0)
   const [unplayableCleaning, setUnplayableCleaning] = useState(false)
   const [urlCleaning, setUrlCleaning] = useState(false)
@@ -96,7 +99,7 @@ export default memo(() => {
   }
 
   const refreshAudioCache = () => {
-    // 歌曲（音频流）缓存：只统计播放引擎落盘的音频，不含 URL/换源/歌词
+    // 歌曲（音频流）缓存：只统计播放引擎落盘的音频，不含 URL/换平台/歌词
     void getAudioCacheSize().then((size) => {
       setAudioCacheBytes(size)
     })
@@ -122,9 +125,11 @@ export default memo(() => {
   }
 
   const refreshToggleCache = () => {
-    // 换源匹配缓存（原歌曲 → 换到的平台，见 utils/data/toggleSourceCache）
-    setToggleCacheCount(getToggleSourceCacheCount())
-    // 播放失败（灰色）标记，见 core/player/unplayable —— 与换源缓存同属提速索引
+    // 换平台匹配缓存（原歌曲 → 换到的**平台**，见 utils/data/platformMatchCache）
+    setToggleCacheCount(getPlatformMatchCacheCount())
+    // 换音源记录（歌曲 → 救活它的**音源脚本**，见 utils/data/audioSourceMatchCache）
+    setAudioSourceCacheCount(getAudioSourceMatchCacheCount())
+    // 播放失败（灰色）标记，见 core/player/unplayable —— 与上面两张表同属提速索引
     setUnplayableCount(getUnplayableCount())
   }
 
@@ -140,14 +145,14 @@ export default memo(() => {
   /**
    * 只清「歌曲缓存」（音频流）。
    *
-   * 不动播放地址缓存、换源匹配表、歌词缓存 —— 那些是提速用的索引：
+   * 不动播放地址缓存、换平台匹配表、换音源记录、歌词缓存 —— 那些是提速用的索引：
    * 清掉之后下次听同一首又要重新取链/重新匹配，反而更慢。
    * 用户 2026-11-11 明确要求这两个维度分开。
    */
   const handleClearAudioCache = () => {
     if (!audioCacheBytes) return
     void confirmDialog({
-      message: '只清歌曲（音频流）缓存：播放地址、换源匹配、歌词等提速数据会保留。是否继续？',
+      message: '只清歌曲（音频流）缓存：播放地址、换平台匹配、换音源记录、歌词等提速数据会保留。是否继续？',
       confirmButtonText: t('list_remove_tip_button'),
     }).then((confirm) => {
       if (!confirm) return
@@ -258,17 +263,17 @@ export default memo(() => {
    *
    * 注意这只清「这首歌该去哪个平台」的匹配结果，**不动**歌单本身：
    * 歌单记录里那份 `meta.toggleMusicInfo` 仍然保留（那是落雪原生的换源写回机制），
-   * 所以清完不会出现「本来能播的歌突然播不了」，只是下次会重新走一遍换源匹配。
+   * 所以清完不会出现「本来能播的歌突然播不了」，只是下次会重新走一遍换平台匹配。
    */
   const handleClearToggleCache = () => {
     if (!toggleCacheCount) return
     void confirmDialog({
-      message: '清空后下次播放这些歌会重新做一次换源匹配（歌单里的换源记录不受影响），是否继续？',
+      message: '清空后下次播放这些歌会重新做一次换平台匹配（歌单里的换平台记录不受影响），是否继续？',
       confirmButtonText: t('list_remove_tip_button'),
     }).then((confirm) => {
       if (!confirm) return
       setToggleCleaning(true)
-      void clearToggleSourceCache()
+      void clearPlatformMatchCache()
         .then(() => { toast(t('setting_other_cache_clear_success_tip')) })
         .finally(() => {
           refreshToggleCache()
@@ -278,9 +283,32 @@ export default memo(() => {
   }
 
   /**
+   * 清空「换音源记录」。
+   *
+   * 只清「这首歌上次靠哪个音源脚本成功」这条记录，不动 common.apiSource
+   * （当前生效的音源是用户在设置里选的，不能被清缓存改掉）。
+   */
+  const handleClearAudioSourceCache = () => {
+    if (!audioSourceCacheCount) return
+    void confirmDialog({
+      message: '清空后这些歌下次失败时会重新按安装顺序挑音源（当前生效的音源不受影响），是否继续？',
+      confirmButtonText: t('list_remove_tip_button'),
+    }).then((confirm) => {
+      if (!confirm) return
+      setAudioSourceCleaning(true)
+      void clearAudioSourceMatchCache()
+        .then(() => { toast(t('setting_other_cache_clear_success_tip')) })
+        .finally(() => {
+          refreshToggleCache()
+          setAudioSourceCleaning(false)
+        })
+    })
+  }
+
+  /**
    * 清空「播放失败（灰色）标记」。
    *
-   * 默认**不随其它缓存一起清**（用户 2026-11-16 要求与换源缓存一起留着）：
+   * 默认**不随其它缓存一起清**（用户 2026-11-16 要求与换平台缓存一起留着）：
    * 这些标记能让长期下架的歌下次直接跳过，而不是每次冷启动都重搜五个平台再失败。
    * 只有用户在这里主动点才清，清完那些歌会重新尝试一次。
    */
@@ -338,7 +366,7 @@ export default memo(() => {
         <CacheRow
           label={audioCacheBytes == null
             ? t('setting_other_cache_getting')
-            : `歌曲缓存（音频流）：${sizeFormate(audioCacheBytes)} / 只清音频，URL、换源等提速数据保留`}
+            : `歌曲缓存（音频流）：${sizeFormate(audioCacheBytes)} / 只清音频，URL、换平台等提速数据保留`}
           action="清空歌曲缓存"
           disabled={audioCleaning || !audioCacheBytes}
           onPress={handleClearAudioCache}
@@ -392,13 +420,19 @@ export default memo(() => {
           onPress={handleClearOtherSourceCache}
         />
         <CacheRow
-          label={`换源匹配缓存：${toggleCacheCount} 首（记录换到了哪个平台，下次播放直接命中）`}
-          action="清空换源匹配缓存"
+          label={`换平台匹配缓存：${toggleCacheCount} 首（记录这首歌换到了哪个平台，下次播放直接命中）`}
+          action="清空换平台匹配缓存"
           disabled={toggleCleaning || !toggleCacheCount}
           onPress={handleClearToggleCache}
         />
         <CacheRow
-          label={`播放失败标记：${unplayableCount} 首（歌单里灰掉的那些歌，会随换源缓存一起保留；播成功会自动恢复）`}
+          label={`换音源记录：${audioSourceCacheCount} 首（记录这首歌上次靠哪个音源脚本成功，下次失败时优先用它）`}
+          action="清空换音源记录"
+          disabled={audioSourceCleaning || !audioSourceCacheCount}
+          onPress={handleClearAudioSourceCache}
+        />
+        <CacheRow
+          label={`播放失败标记：${unplayableCount} 首（歌单里灰掉的那些歌，会随上面两张表一起保留；播成功会自动恢复）`}
           action="清空播放失败标记"
           disabled={unplayableCleaning || !unplayableCount}
           onPress={handleClearUnplayable}
