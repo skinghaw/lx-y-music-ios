@@ -470,6 +470,10 @@ export const initUnifiedPlayerController = () => {
           stepCounts.set(step, (stepCounts.get(step) ?? 0) + 1)
           guardLog('失败链步骤 switchPlatform（切换平台）')
           announceStep('switchPlatform')
+          // 一旦开始换平台，「这首歌是靠换音源救的」这个待写入标记就作废了 ——
+          // 接下来哪怕播成功，功劳也在「换了平台」，记成音源记录会让下次优先挑一个
+          // 对这首歌其实没用的脚本。见 pendingAudioSource 的注释。
+          pendingAudioSource = null
           // ⚠️ 必须先打「强制换平台」标记：
           // 不打标记时 setMusicUrl 会先试 meta.toggleMusicInfo 且 allowToggleSource=false，
           // 于是又拿回同一个放不出声的地址 —— 这一步等于空转，正是用户反馈的
