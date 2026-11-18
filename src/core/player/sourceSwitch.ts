@@ -131,21 +131,3 @@ export const switchToNextAudioSource = async(
   guardLog(ok ? `音源已切换并就绪：${next.name}` : `音源切换未成功：${next.name}`)
   return { ok, id: next.id, name: next.name, fromCache }
 }
-
-/**
- * 恢复成用户原本选的音源（如果没有切过就什么也不做）。
- *
- * 用在哪：切歌时如果这一首是靠「换音源」救回来的，下一首没必继续用它 ——
- * 用户的默认选择才应该是常态。不切回去的话，一次失败会让整个会议会话都跑在
- * 备用音源上，而用户完全不知道。
- */
-export const restorePreferredAudioSource = (preferredId: string) => {
-  if (!preferredId || !isUserApi(preferredId)) return
-  if (getCurrentAudioSourceId() === preferredId) return
-  guardLog(`恢复用户原本的音源：${preferredId}`)
-  try {
-    setApiSource(preferredId)
-  } catch (err: any) {
-    guardLog(`恢复音源失败：${err?.message ?? err}`)
-  }
-}
