@@ -66,12 +66,14 @@ const invariants = (files) => {
     }
   }
 
-  // B. 换平台开关只看 switchPlatform —— 换音源不该顺带获得「跨平台搜索」权限
-  if (!/isPlatformSwitchEnabled[\s\S]{0,120}chain\.includes\('switchPlatform'\)/.test(strategy)) {
-    reasons.push('isPlatformSwitchEnabled 没有只看 switchPlatform（换音源会误开跨平台搜索）')
+  // B. 取链层的「自动换平台」只能在换平台这一步开启。
+  //    如果按「链里有 switchPlatform 就开」，换音源那一步重新取链时取链层会抢先去搜
+  //    别的平台，用户排在前面的「切换音源」永远轮不到（这正是按钮点了像没反应的原因）。
+  if (!/const allowToggleSource = forceToggle/.test(player)) {
+    reasons.push('取链层的 allowToggleSource 没有绑定「强制换平台」标记（换音源会被取链层绕过）')
   }
-  if (!/const allowToggleSource = isPlatformSwitchEnabled\(failoverChain\)/.test(player)) {
-    reasons.push('取链层的 allowToggleSource 不是由 isPlatformSwitchEnabled 决定')
+  if (/const allowToggleSource = isPlatformSwitchEnabled/.test(player)) {
+    reasons.push('allowToggleSource 又回到按「链里有换平台步骤」判断（取链层会抢先换平台）')
   }
 
   // C. 换音源只碰 common.apiSource，不能去搜平台
@@ -276,13 +278,13 @@ checkCase('换音源实现里改成去搜平台（等于换平台）', {
   ),
 }, '搜平台/取链的调用')
 
-checkCase('换平台开关改成「有任一步就开」', {
-  strategy: tamper(
-    REAL.strategy,
-    "chain.includes('switchPlatform')",
-    "chain.some(step => step === 'switchSource' || step === 'switchPlatform')",
+checkCase('取链层改成「链里有换平台步骤就自动换」（换音源被绕过）', {
+  player: tamper(
+    REAL.player,
+    'const allowToggleSource = forceToggle',
+    'const allowToggleSource = true',
   ),
-}, '没有只看 switchPlatform')
+}, '换音源会被取链层绕过')
 
 checkCase('换音源不再优先命中记录', {
   sourceSwitch: tamper(

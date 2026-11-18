@@ -140,15 +140,6 @@ export const normalizeFailoverChain = (value: unknown): FailoverStep[] => {
   return result
 }
 
-/**
- * 链里是否有「换平台」步骤。
- *
- * 取链层用它决定 `allowToggleSource`：只有用户要「换平台」时才允许
- * `getOtherSource` 去搜别的平台。换音源不需要这个权限（同平台重新取链）。
- */
-export const isPlatformSwitchEnabled = (chain: FailoverStep[]): boolean =>
-  chain.includes('switchPlatform')
-
 /** 策略是否启用「取地址失败后换源/换平台」（旧 4 选 1 模型，仅兼容旧配置读取） */
 export const isToggleStrategy = (strategy: string): boolean =>
   strategy === 'toggleSource' || strategy === 'togglePlatform'

@@ -26,7 +26,6 @@ import { requestMsg } from '@/utils/message'
 import { getRandom } from '@/utils/common'
 import { checkIgnoringBatteryOptimization, checkNotificationPermission, debounceBackgroundTimer } from '@/utils/tools'
 import { LIST_IDS } from '@/config/constant'
-import { isPlatformSwitchEnabled, normalizeFailoverChain } from '@/config/playStrategy'
 import { clearForcePlatformSwitch, isForcePlatformSwitch } from '@/core/music/platformSwitch'
 import { writeBackPlatformMatch } from '@/core/music/platformMatchWriteBack'
 import { ensurePlatformMatchLoaded, getCachedPlatformMatch } from '@/utils/data/platformMatchCache'
@@ -235,13 +234,16 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   await ensurePlatformMatchLoaded()
 
   // const type = getPlayType(settingState.setting['player.isPlayHighQuality'], musicInfo)
-  // 换**平台**开关由「失败处理链」决定：链里有 switchPlatform 才允许取链失败后
-  // 去搜别的平台的同名歌。换**音源**（switchSource）不走这条路 —— 它只是把
-  // common.apiSource 换成另一个脚本，同一首歌、同一个平台重新取链。
-  const failoverChain = normalizeFailoverChain(settingState.setting['player.failoverChain'])
-  const allowToggleSource = isPlatformSwitchEnabled(failoverChain)
   // 本次取链是否被失败链要求「必须换到别的平台」（换音源不会打这个标记）
   const forceToggle = isForcePlatformSwitch(musicInfo.id)
+  // ⚠️ 取链层的「自动换平台」只在**换平台这一步**开启。
+  //
+  // 之前是「链里只要有换平台步骤就开启」，结果是：换音源那一步刚把脚本切好、
+  // 重新取链，取链层发现这个平台还是不出地址，就自己去搜别的平台了 ——
+  // 用户排在前面的「切换音源」被绕过，看起来像「换音源根本没生效」。
+  // 只有明确走到 switchPlatform 时（controller 会打标记）才允许跨平台搜索，
+  // 其余情况（首次取链 / 降音质 / 刷新地址 / 换音源）都留在同一首歌、同一个平台。
+  const allowToggleSource = forceToggle
   // 本次取链实际换到的平台（由 onToggleSource 回调给出）。取链成功后会写回歌单，
   // 下次播放就不必再从失败的平台重来一遍。
   let toggledTarget: LX.Music.MusicInfoOnline | null = null
