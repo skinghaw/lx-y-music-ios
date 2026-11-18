@@ -1,7 +1,6 @@
 import { memo } from 'react'
 
 import { useSettingValue } from '@/store/setting/hook'
-import type { PlayStrategy } from '@/config/playStrategy'
 import { normalizeFailoverChain } from '@/config/playStrategy'
 import Section from '../../components/Section'
 import IsSavePlayTime from './IsSavePlayTime'
