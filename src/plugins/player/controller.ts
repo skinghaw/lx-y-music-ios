@@ -26,6 +26,7 @@ import { isUserPaused } from '@/core/player/playIntent'
 import { normalizeFailoverChain, type FailoverStep } from '@/config/playStrategy'
 import { clearForcePlatformSwitch, markForcePlatformSwitch } from '@/core/music/platformSwitch'
 import { hasOtherAudioSource, resetSourceSwitchState, switchToNextAudioSource } from '@/core/player/sourceSwitch'
+import { rememberCurrentAudioSource } from '@/core/player/audioSourcePriority'
 import { guardLog } from '@/utils/guardLog'
 import { getPositionStamped, elapsedSnapshotFields, isEmpty, setStop } from './utils'
 import { getCurrentTrackId, isTempTrack } from './trackPlayerCore'
@@ -80,6 +81,18 @@ export const initUnifiedPlayerController = () => {
 
   let delayNextTimeout: number | null = null
   /**
+   * 「兜底跳歌没生效」的二次补推定时器（用户 2026-11-19：最后一步切歌必须真的切，
+   * 不能卡在切歌动作里）。判断依据是下面的 resourceGeneration —— 只要期间已经开始
+   * 装新资源（取链开始 / 资源就绪 / trackChanged），就说明确实在切歌，不再补推。
+   */
+  let nextRetryTimeout: number | null = null
+  /**
+   * 「开始装新资源」的代数。取链开始 / 资源交给引擎 / 轨道切换时自增。
+   * 只用来判断「兜底跳歌有没有真的动起来」，不参与播放逻辑。
+   */
+  let resourceGeneration = 0
+  const bumpResourceGeneration = () => { resourceGeneration += 1 }
+  /**
    * 这首歌已经做过的恢复动作计数（按 **歌 id** 归属）。
    *
    * 旧实现用单一游标 `chainIndex`：只要收到一次 `playing` 或一次 `trackChanged`
@@ -96,7 +109,12 @@ export const initUnifiedPlayerController = () => {
   // 这首歌开始恢复的时刻：一首歌的恢复总时长有上界，避免极端情况下
   // 「降音质 3 次 + 刷新 2 次 + 换源 2 次」各等几十秒，用户只看到一直在转
   let recoveryStartedAt = 0
-  const RECOVERY_MAX_MS = 120000
+  // 一首歌的恢复总时长上界。
+  // 2026-11-19 用户要求「逻辑要走完，但卡久了也必须到最后一步兜底，别让音乐断了」：
+  // 这个值不是「多久开始恢复」，而是「最坏情况下多久放弃这一首、切下一首」。
+  // 90s 的依据：默认链每一步至少给一次机会 = 降音质 8s + 刷新 8s + 换音源 20s
+  // + 换平台 30s ≈ 66s，留一点重试余量。极端情况（每步反复卡）也一定在 90s 内切歌。
+  const RECOVERY_MAX_MS = 90000
   // 本轮步骤是否已「因为取链还在跑」延长过一次（避免把正在换源的请求打断）
   let stepExtended = false
   /**
@@ -500,6 +518,8 @@ export const initUnifiedPlayerController = () => {
    * URL 拿到了但放不出来」恰恰就发生在闸门刚关闭的窗口里。
    */
   ;(global.lx as any).onPlayerResourceSet = () => {
+    // 已经在装新资源：兜底跳歌的二次补推据此判断「切歌是否真的动了」
+    bumpResourceGeneration()
     if (global.lx.isPlayedStop) return
     if (isUserPaused()) return
     const info = playerState.playMusicInfo.musicInfo
@@ -521,6 +541,7 @@ export const initUnifiedPlayerController = () => {
    * 取链阶段单独计时 —— 平台没资源时这一段会一直挂着，不产生任何引擎事件。
    */
   ;(global.lx as any).onPlayerLoadStart = () => {
+    bumpResourceGeneration()
     if (global.lx.isPlayedStop) return
     const info = playerState.playMusicInfo.musicInfo
     if (!info) return
@@ -531,9 +552,14 @@ export const initUnifiedPlayerController = () => {
   }
 
   const clearDelayNextTimeout = () => {
-    if (!delayNextTimeout) return
-    BackgroundTimer.clearTimeout(delayNextTimeout)
-    delayNextTimeout = null
+    if (delayNextTimeout) {
+      BackgroundTimer.clearTimeout(delayNextTimeout)
+      delayNextTimeout = null
+    }
+    if (nextRetryTimeout) {
+      BackgroundTimer.clearTimeout(nextRetryTimeout)
+      nextRetryTimeout = null
+    }
   }
 
   /**
@@ -576,12 +602,37 @@ export const initUnifiedPlayerController = () => {
       // 新一轮：预算清空（单曲循环时下一首还是同一 id，不清会直接跳到终态）
       stepCounts.clear()
       stepExtended = false
+      const genAtPush = resourceGeneration
       // 定时器回调抛错 = 未捕获异常（Release 闪退），切歌本身出问题只记录
       try {
-        void playNext(true)
+        void Promise.resolve(playNext(true)).catch((err: any) => {
+          guardLog(`兜底跳下一首异常：${err?.message ?? err}`)
+        })
       } catch (err: any) {
         guardLog(`兜底跳下一首异常：${err?.message ?? err}`)
       }
+      // ── 二次补推（用户 2026-11-19：「最后一步切歌必须真的切，不能一直卡在这里」）──
+      // 切歌动作本身也可能被别的东西挡住：setMusicUrl 的闸门压着同一首歌、
+      // 音源切换在等脚本初始化、playNext 内部异常被 Promise 吃掉……
+      // 4s 后如果**根本没有开始装新资源**（代数没变），就无条件再推一次。
+      // 有 started 就绝不再推，避免一次失败连跳两首。
+      if (nextRetryTimeout) BackgroundTimer.clearTimeout(nextRetryTimeout)
+      nextRetryTimeout = BackgroundTimer.setTimeout(() => {
+        nextRetryTimeout = null
+        if (global.lx.isPlayedStop) return
+        if (resourceGeneration !== genAtPush) return
+        guardLog('兜底跳歌 4s 内没有开始装新资源，强制再推一次')
+        // 强制路径要放开闸门：闸门正压着这首失败曲目时，下一次 setMusicUrl 会被挡掉
+        global.lx.gettingUrlId = ''
+        resetRecoveryState()
+        try {
+          void Promise.resolve(playNext(true)).catch((err: any) => {
+            guardLog(`二次兜底跳歌异常：${err?.message ?? err}`)
+          })
+        } catch (err: any) {
+          guardLog(`二次兜底跳歌异常：${err?.message ?? err}`)
+        }
+      }, 4000)
     }, 1200)
   }
 
@@ -753,9 +804,16 @@ export const initUnifiedPlayerController = () => {
                 pendingAudioSource.musicId,
                 pendingAudioSource.apiId,
                 pendingAudioSource.apiName,
+                playerState.quality,
               )
               guardLog(`换音源成功：${pendingAudioSource.apiName}（已记住这首歌的换音源结果）`)
               pendingAudioSource = null
+            } else {
+              // 没有发生换源 = 这首歌是用当前生效音源（通常是主源）直接播起来的。
+              // 用户 2026-11-19 要求「主源命中了也要记住」：多记一条几乎不占缓存
+              // （每首歌最多一条），换来的是「这首歌确实能被哪个源取到链」这条信息，
+              // 之后即使用户换了主源、或临时切到别的源，这首歌也会回到能播的那个源。
+              rememberCurrentAudioSource(playerState.musicInfo.id, playerState.quality)
             }
             // 连续失败计数清零，恢复「失败就往下跳」的完整兜底预算
             resetPlayFailureGuard()
@@ -804,6 +862,7 @@ export const initUnifiedPlayerController = () => {
         handleControllerError()
         break
       case 'trackChanged': {
+        bumpResourceGeneration()
         global.lx.playerTrackId = event.trackId
         // ⚠️ 不能无条件 reset：每次「恢复动作」都会 setResource → 引擎发 trackChanged，
         // 无条件清预算会让失败链永远停在第一步（旧实现的游标就是这样被打回 0 的）。

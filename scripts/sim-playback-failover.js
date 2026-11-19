@@ -149,6 +149,10 @@ const invariants = (files) => {
     reasons.push('controller 缺少 failoverToNext（终态兜底跳歌）')
   } else {
     if (!failover.includes('playNext(true)')) reasons.push('failoverToNext 没有真正跳下一首')
+    // 用户 2026-11-19：「最后一步的切歌时必须要能切歌，不能一直卡在这里」——
+    // 一次 playNext 可能被闸门/音源初始化/Promise 吞掉，必须有「没动起来就再推一次」的补推。
+    if (!failover.includes('nextRetryTimeout')) reasons.push('failoverToNext 缺少「跳歌未生效再推一次」的兜底（最后一步可能卡在切歌动作里）')
+    if (!failover.includes('resourceGeneration')) reasons.push('failoverToNext 的补推没有「是否已开始装新资源」的判断（会一次失败连跳两首）')
     if (!failover.includes('shouldStopAutoSkip')) reasons.push('failoverToNext 缺少连续失败上限保护（无网时会把整张歌单跳空）')
     if (!failover.includes('autoSkipOnError')) reasons.push('failoverToNext 忽略 autoSkipOnError 开关（用户关掉自动跳过也不生效）')
   }
@@ -227,9 +231,10 @@ const counterExamples = () => {
 
   // C4：终态停在错误上（不跳歌）
   // 缩进不参与语义判断：终态跳歌现在包在 try 里（定时器回调抛错会变成 Release 闪退），
-  // 这里按「删掉这一行调用」来模拟，而不是按固定的 6 空格缩进。
+  // 2026-11-19 起还会挂一个「二次补推」（见 controller 的 nextRetryTimeout），
+  // 所以这里按「把所有 playNext(true) 调用抹掉」来模拟，而不是匹配某一行。
   check('C4 终态不跳歌', clone({
-    controller: realFiles.controller.replace(/\n\s*void playNext\(true\)\n/, '\n'),
+    controller: realFiles.controller.replace(/playNext\(true\)/g, 'void 0'),
   }), '失败后停住，播放中断')
 
   // C5：音质默认改成「全部歌曲」

@@ -3,7 +3,7 @@ import { state as userApiState } from '@/store/userApi'
 import { setApiSource } from '@/core/apiSource'
 import { updateSetting } from '@/core/common'
 import { guardLog } from '@/utils/guardLog'
-import { getCachedAudioSourceMatch, ensureAudioSourceMatchLoaded } from '@/utils/data/audioSourceMatchCache'
+import { getCachedAudioSourceMatch, ensureAudioSourceMatchLoaded, rememberAudioSourceMatch } from '@/utils/data/audioSourceMatchCache'
 import { waitAudioSourceReady } from './sourceSwitch'
 
 /**
@@ -117,6 +117,27 @@ export const resolveAudioSourceForMusic = (musicId?: string | null): string => {
   const remembered = getCachedAudioSourceMatch(musicId)
   if (remembered && installed.some(api => api.id === remembered.apiId)) return remembered.apiId
   return primary
+}
+
+/**
+ * 真的出声之后调用：把「这首歌用当前生效音源播出来了」记下来。
+ *
+ * 用户 2026-11-19：「主源命中了也可以记住，应该不怎么占用缓存的，可以提升听歌质量和效率」。
+ * 所以记录不再只覆盖「换源救活」，主源直接播成功也写一条 —— 每首歌最多一条，
+ * 换来的信息是「这首歌确实能被哪个源取到链」，下一首/下次播放直接命中。
+ *
+ * 内置源（非 user_api）不写：这张表描述的是自定义脚本的能力，内置源没有 id 可比。
+ */
+export const rememberCurrentAudioSource = (
+  musicId?: string | null,
+  quality?: LX.Quality | null,
+) => {
+  if (!musicId) return
+  const apiId = getCurrentAudioSourceId()
+  if (!isUserApi(apiId)) return
+  const api = getOrderedAudioSources().find(item => item.id === apiId)
+  if (!api) return
+  rememberAudioSourceMatch(musicId, apiId, api.name, quality ?? null)
 }
 
 /** 这首歌是否有「专用音源」记录（播放页/调试日志用） */
