@@ -19,6 +19,7 @@ import { forgetPlatformMatch, flushPlatformMatchCacheNow } from '@/utils/data/pl
 import {
   ensureAudioSourceMatchLoaded,
   flushAudioSourceMatchCacheNow,
+  forgetAudioSourceMatch,
   rememberAudioSourceMatch,
 } from '@/utils/data/audioSourceMatchCache'
 import { isUserPaused } from '@/core/player/playIntent'
@@ -45,24 +46,25 @@ const STEP_STATUS_KEY: Record<FailoverStep, string> = {
 
 const handleExitApp = async(reason: string) => {
   global.lx.isPlayedStop = false
-  // 退出前把节流窗口内的换平台结果落盘：否则「换平台成功 → 立刻退出」这条记录丢掉，
-  // 下次启动又得重新跨平台搜索（用户 2026-11-15 反馈的「重启后缓存不生效」）。
-  try { flushPlatformMatchCacheNow() } catch {}
-  // 换音源的命中记录同理（用户 2026-11-18 要求保存）
-  try { flushAudioSourceMatchCacheNow() } catch {}
-  // 同理：灰色「播不出来」标记也要落盘（用户 2026-11-16 要求与换源缓存一起保留），
-  // 否则「判失败 → 立刻退出」这一条会在重启后消失，那首歌又白搜一遍。
-  try { flushUnplayableNow() } catch {}
-  // 地址缓存的索引也补一次：否则「刚播完就退出」那几条地址在索引里没有记录，
-  // 下次启动的过期清理看不到它们（见 utils/musicUrlCache.ts）
-  try { flushMusicUrlCacheNow() } catch {}
-  // 听歌统计同样有 5 秒落盘节流：不补这一次，「听完一首就杀 App」会丢掉最后一段
-  // 时长（统计同步依赖这条数据，见 core/playStats.ts / core/sync/webdavSync.ts）。
-  void flushPlayStats()
+  // 退出前把节流窗口内的记录落盘：否则「换平台/换音源成功 → 立刻退出」这条记录丢掉，
+  // 下次启动又得重新搜索（用户 2026-11-15 / 11-18 反馈的「重启后缓存不生效」）。
+  //
+  // ⚠️ 2026-11-19 修：旧实现只「发起」写入就 exitApp —— saveData 是异步跨桥写
+  // AsyncStorage，进程结束时写入往往还没落盘，等于没写。这里必须 await 到真正完成。
+  // 顺带把「预热未完成就写空表」的竞态也挡在缓存模块内部（见各自 flush 的注释）。
+  await Promise.all([
+    flushPlatformMatchCacheNow(), // 换平台匹配结果
+    flushAudioSourceMatchCacheNow(), // 换音源命中记录（用户 2026-11-18 要求保存）
+    flushUnplayableNow(), // 灰色「播不出来」标记（用户 2026-11-16 要求保留）
+    flushMusicUrlCacheNow(), // 地址缓存索引（过期清理依赖它）
+    // 听歌统计同样有 5 秒落盘节流：不补这一次，「听完一首就杀 App」会丢掉最后一段
+    // 时长（统计同步依赖这条数据，见 core/playStats.ts / core/sync/webdavSync.ts）。
+    flushPlayStats(),
+  ]).catch(() => {})
   // 对齐上游 usePlaybackPersistence 的 beforeunload 兜底：退出前把当前进度落盘。
   // time 按开关取值（关闭「记住播放进度」存 0，下次从头播），与常规保存一致
   if (playerState.playMusicInfo.musicInfo && playerState.playMusicInfo.listId) {
-    void savePlayInfo({
+    await savePlayInfo({
       time: settingState.setting['player.isSavePlayTime'] ? playerState.progress.nowPlayTime : 0,
       maxTime: playerState.progress.maxPlayTime,
       listId: playerState.playMusicInfo.listId,
@@ -553,6 +555,8 @@ export const initUnifiedPlayerController = () => {
     // 这首歌的换源记录也一并作废：记录指向的平台刚刚已经被证明放不出来，
     // 留着它下次播放会优先命中同一个死源（见 utils/data/platformMatchCache）。
     forgetPlatformMatch(failedId)
+    // 换音源记录同理：这次连它也没救活，下次不该再优先切过去白等一轮初始化
+    forgetAudioSourceMatch(failedId)
     notePlayFailure()
     if (shouldStopAutoSkip()) {
       guardLog(`连续播放失败达到上限，停止自动跳歌（${reason}）`)
@@ -835,13 +839,30 @@ export const initUnifiedPlayerController = () => {
         // 它自己走完会发 `ended`。旧逻辑无条件 playNext(true)，于是「打开 App 就自己
         // 开始取链播下一首」——用户 2026-11-16 反馈的开关无效问题的直接触发点。
         // 这里再加一道闸：只要当前不是真实曲目，就不接下一首。
-        const endedTrackId = await getCurrentTrackId().catch(() => '')
-        if (!endedTrackId || isTempTrack(endedTrackId)) {
-          guardLog(`忽略占位轨道的播完事件（${endedTrackId || '无轨道'}），不接下一首`)
-          break
+        //
+        // ⚠️ 这道闸只对 TrackPlayer（AVPlayer）引擎成立。原生 FLAC 解码器是**另一个引擎**，
+        // 起播前会把 TrackPlayer reset + clearTracks（见 engine/resourceLoader.ts），
+        // 于是 TrackPlayer 的轨道表是空的、getCurrentTrackId() 返回 '' ——
+        // 拿它来判断就会把「一首歌正常播完」当成「占位轨播完」直接丢掉：
+        // 用户 2026-11-19 反馈的「开了 FLAC 解码，一首歌播完停在 0:00、不切下一首、
+        // 控制中心进度条也不动」就是这么来的（占位轨只会走 TrackPlayer，nativeFlac
+        // 激活本身就意味着当前确实是真实曲目）。
+        if (event.driver != 'nativeFlac') {
+          const endedTrackId = await getCurrentTrackId().catch(() => '')
+          if (!endedTrackId || isTempTrack(endedTrackId)) {
+            guardLog(`忽略占位轨道的播完事件（${endedTrackId || '无轨道'}），不接下一首`)
+            break
+          }
         }
         stopPreload()
         global.lx.playerTrackId = ''
+        // 控制中心/锁屏卡片也要停在结尾，不能继续按「播放中」外推进度。
+        // nativeFlac 的 ended 会把引擎上下文清掉（此后 getPositionStamped 拿不到
+        // 这首歌的位置），所以直接用事件自带的位置，避免把卡片写回 0:00。
+        if (Platform.OS == 'ios' && typeof event.position == 'number' && event.position > 0) {
+          void pauseNowPlaying({ elapsedTime: Math.max(0, event.position) })
+            .catch((error) => { reportNowPlayingBridgeFailure('pauseNowPlaying(ended)', error) })
+        }
         global.app_event.playerPause()
         global.app_event.pause()
         global.app_event.playerEnded()

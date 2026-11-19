@@ -11,6 +11,10 @@ const defaultSetting: LX.AppSetting = {
   'common.isDarkMode': false,
   'common.langId': null,
   'common.apiSource': '',
+  // 「主源」：平时所有歌都按它播放（见 core/player/audioSourcePriority.ts）。
+  // 与 common.apiSource 分开存：apiSource 会被「某首歌命中备用源」临时切走，
+  // 主源必须保持不动，下一首才好切回来。空 = 尚未固化，按 apiSource → 列表第一项回退。
+  'common.primaryAudioSource': '',
   'common.sourceNameType': 'alias',
   'common.shareType': 'system',
   // 默认 false：首次安装启动时弹出协议弹窗（PactModal），同意后写入 true 不再弹出

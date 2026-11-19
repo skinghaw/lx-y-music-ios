@@ -57,16 +57,21 @@ const emit = () => {
   }
 }
 
-const flush = () => {
+const flush = async() => {
   if (flushTimer != null) {
     BackgroundTimer.clearTimeout(flushTimer)
     flushTimer = null
   }
   if (!dirty) return
+  // 预热未完成时写盘 = 把磁盘上已有的灰标清空（冷启动 → 立刻判失败就会踩到）
+  if (!loaded) {
+    initUnplayable()
+    if (loading) await loading.catch(() => {})
+  }
   dirty = false
   const items: Record<string, number> = {}
   for (const [id, at] of marks) items[id] = at
-  void saveData(storageKey, { v: STORE_VERSION, items } satisfies UnplayableStoreFile)
+  await saveData(storageKey, { v: STORE_VERSION, items } satisfies UnplayableStoreFile)
     .catch((err: any) => { log.warn('[unplayable] 落盘失败:', err?.message ?? err) })
 }
 
@@ -76,7 +81,7 @@ const scheduleFlush = () => {
   // BackgroundTimer：锁屏/切后台后依然会到期，避免「刚判失败就退出」那一条丢失
   flushTimer = BackgroundTimer.setTimeout(() => {
     flushTimer = null
-    flush()
+    void flush()
   }, FLUSH_DELAY)
 }
 
@@ -144,8 +149,8 @@ export const isUnplayable = (id: string | null | undefined): boolean =>
 export const getUnplayableCount = () => marks.size
 
 /** 立即落盘（App 进后台 / 退出前调用，覆盖节流窗口内还没写的那一笔） */
-export const flushUnplayableNow = () => {
-  flush()
+export const flushUnplayableNow = async(): Promise<void> => {
+  await flush()
 }
 
 export const subscribeUnplayable = (fn: () => void) => {

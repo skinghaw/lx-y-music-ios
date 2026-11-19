@@ -83,7 +83,7 @@ export const pickNextAudioSource = (musicId?: string): LX.UserApi.UserApiInfo | 
  * 提前读会拿到上一轮已经 resolve 的旧 promise，于是立刻返回 true —— 看起来
  * 「切换成功」，实际脚本还没加载完，紧接着的取链会直接报 'source init failed'。
  */
-const waitAudioSourceReady = async(timeoutMs: number): Promise<boolean> => {
+export const waitAudioSourceReady = async(timeoutMs: number): Promise<boolean> => {
   const promise = global.lx.apiInitPromise[0]
   return new Promise<boolean>((resolve) => {
     let settled = false
@@ -122,7 +122,9 @@ export const switchToNextAudioSource = async(
   const fromCache = musicId ? getCachedAudioSourceMatch(musicId)?.apiId === next.id : false
   guardLog(`切换音源：${fromName} → ${next.name}${fromCache ? '（命中这首歌的换音源记录）' : ''}`)
   try {
-    setApiSource(next.id)
+    // keepPrimary：失败链换音源属于「临时用备用源」，不能改写主源
+    // （否则下一首歌就没有「主源」可回了，见 core/player/audioSourcePriority.ts）
+    setApiSource(next.id, { keepPrimary: true })
   } catch (err: any) {
     guardLog(`切换音源失败（setApiSource 抛错）：${err?.message ?? err}`)
     return { ok: false, id: next.id, name: next.name }

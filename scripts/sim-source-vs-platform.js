@@ -77,8 +77,13 @@ const invariants = (files) => {
   }
 
   // C. 换音源只碰 common.apiSource，不能去搜平台
-  if (!/setApiSource\(next\.id\)/.test(sourceSwitch)) {
+  if (!/setApiSource\(next\.id, \{ keepPrimary: true \}\)/.test(sourceSwitch)) {
     reasons.push('换音源没有调用 setApiSource（没有真正切换音源脚本）')
+  }
+  // 换音源属于「临时用一下备用源」，不能改写主源：否则主源被一路带走，
+  // 下一首就没有可回的主源了（见 core/player/audioSourcePriority.ts）。
+  if (!/keepPrimary: true/.test(sourceSwitch)) {
+    reasons.push('换音源没有 keepPrimary（会自动改写主源，下一首回不到主源）')
   }
   if (/getOtherSource|toggleMusicInfo|musicSdk\[/.test(sourceSwitch)) {
     reasons.push('换音源实现里出现了搜平台/取链的调用（换音源应该只换脚本）')
@@ -273,7 +278,7 @@ checkCase('把两个步骤合并回同一个分支（本次 bug 原样复现）'
 checkCase('换音源实现里改成去搜平台（等于换平台）', {
   sourceSwitch: tamper(
     REAL.sourceSwitch,
-    'setApiSource(next.id)',
+    'setApiSource(next.id, { keepPrimary: true })',
     'getOtherSource(next.id)',
   ),
 }, '搜平台/取链的调用')

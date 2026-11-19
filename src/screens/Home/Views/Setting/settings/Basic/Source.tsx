@@ -17,6 +17,7 @@ import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
 import { Icon } from '@/components/common/Icon'
 import { reorderUserApi } from '@/core/userApi'
+import { getAudioSourceRankList } from '@/core/player/audioSourcePriority'
 
 import { acquireScrollLock, releaseScrollLock } from '@/utils/scrollLock'
 import { designRadius, designSpacing, designTypography } from '@/theme/DesignTokens'
@@ -69,6 +70,9 @@ interface UserApiItemProps {
     name: string
     desc?: string
     statusLabel?: string
+    /** 「主源」/「备用 N」等级标注（见 core/player/audioSourcePriority.ts） */
+    rankLabel?: string
+    isPrimary?: boolean
   }
   index: number
   isChecked: boolean
@@ -223,6 +227,16 @@ const UserApiItem = memo(({
         </View>
         <Text style={[styles.userApiItemName, { color: theme['c-font'] }]}>
           {item.name}
+          {item.rankLabel ? (
+            <Text
+              style={styles.userApiItemRank}
+              color={item.isPrimary ? theme['c-primary'] : theme['c-font-label']}
+              size={designTypography.caption}
+            >
+              {' '}
+              {item.rankLabel}
+            </Text>
+          ) : null}
           {item.desc ? (
             <Text style={styles.userApiItemDesc} color={theme['c-500']} size={designTypography.caption}>
               {' '}
@@ -266,10 +280,19 @@ export default memo(() => {
   )
   const setApiSourceId = useCallback((id: string) => {
     setApiSource(id)
+    // 「勾选谁 = 谁是主源」：同时把它移到列表第一位，让「上面第一个就是主源」
+    // 这条规则在界面上始终成立（拖拽排序仍是备用源的尝试顺序）。
+    if (!/^user_api/.test(id)) return
+    const list = userApiState.list
+    if (!list.length || list[0]?.id === id) return
+    const target = list.find(api => api.id === id)
+    if (!target) return
+    void reorderUserApi([target, ...list.filter(api => api.id !== id)])
   }, [])
   const userApiListRaw = useUserApiList()
   const apiStatus = useStatus()
   const apiSourceSetting = useSettingValue('common.apiSource')
+  const primaryAudioSourceSetting = useSettingValue('common.primaryAudioSource')
   const userApiList = useMemo(() => {
     const getApiStatus = () => {
       let status
@@ -279,8 +302,11 @@ export default memo(() => {
 
       return status
     }
+    // 等级：主源 / 备用 1..N（顺序 = 列表顺序；主源恒在第一位，见 getAudioSourceRankList）
+    const ranks = new Map(getAudioSourceRankList().map(item => [item.id, item]))
     return userApiListRaw.map((api) => {
       const statusLabel = api.id == apiSourceSetting ? `[${getApiStatus()}]` : ''
+      const rank = ranks.get(api.id)
       return {
         id: api.id,
         name: api.name,
@@ -289,9 +315,11 @@ export default memo(() => {
           .filter(Boolean)
           .join(', '),
         statusLabel,
+        rankLabel: rank ? (rank.isPrimary ? t('user_api_primary_badge') : t('user_api_backup_badge', { n: rank.backupIndex })) : '',
+        isPrimary: rank?.isPrimary ?? false,
       }
     })
-  }, [userApiListRaw, apiStatus, apiSourceSetting, t])
+  }, [userApiListRaw, apiStatus, apiSourceSetting, primaryAudioSourceSetting, t])
 
   const modalRef = useRef<UserApiEditModalType>(null)
   const handleShow = () => {
@@ -479,6 +507,9 @@ export default memo(() => {
             backgroundColor: applyOpacity(theme['c-main-background'], subContainerOpacity),
           }}
         >
+          <Text size={designTypography.caption} color={theme['c-font-label']} style={styles.userApiPriorityTip}>
+            {t('user_api_priority_tip')}
+          </Text>
           <ScrollView
             style={styles.userApiScrollView}
             keyboardShouldPersistTaps={'always'}
@@ -537,6 +568,14 @@ const styles = createStyle({
   },
   userApiScrollView: {
     flexGrow: 0,
+  },
+  userApiPriorityTip: {
+    paddingHorizontal: designSpacing.sm,
+    paddingTop: designSpacing.xs,
+    lineHeight: 16,
+  },
+  userApiItemRank: {
+    fontWeight: '600',
   },
   userApiList: {
     overflow: 'hidden',

@@ -52,18 +52,21 @@ let loading: Promise<void> | null = null
 let flushTimer: number | null = null
 let dirty = false
 
-const flushIndex = () => {
+const flushIndex = async(): Promise<void> => {
   if (flushTimer != null) {
     BackgroundTimer.clearTimeout(flushTimer)
     flushTimer = null
   }
   if (!dirty) return
-  dirty = false
+  // 索引还没载入时写盘 = 用空索引覆盖掉磁盘上的全部条目（同换源/换音源两张表的
+  // 竞态，见 platformMatchCache 的注释）。
+  await ensureLoaded()
   const items: Record<string, number> = {}
   for (const [key, at] of index) items[key] = at
-  void saveData(indexKey, { v: 1, items }).catch((err: any) => {
+  await saveData(indexKey, { v: 1, items }).catch((err: any) => {
     log.warn('[musicUrlCache] 索引落盘失败:', err?.message ?? err)
   })
+  dirty = false
 }
 
 const scheduleFlush = () => {
@@ -71,7 +74,7 @@ const scheduleFlush = () => {
   if (flushTimer != null) return
   flushTimer = BackgroundTimer.setTimeout(() => {
     flushTimer = null
-    flushIndex()
+    void flushIndex()
   }, FLUSH_DELAY)
 }
 
@@ -239,9 +242,9 @@ export const clearCachedMusicUrl = async(keys?: string[]): Promise<void> => {
   await removeDataMultiple(keys).catch(() => {})
 }
 
-/** 立即落盘索引（退出 / 进后台时调用） */
-export const flushMusicUrlCacheNow = () => {
-  flushIndex()
+/** 立即落盘索引（退出 / 进后台时调用）。返回 Promise：退出流程要等它写完 */
+export const flushMusicUrlCacheNow = async(): Promise<void> => {
+  await flushIndex()
 }
 
 /** 缓存条目数（设置页展示用） */

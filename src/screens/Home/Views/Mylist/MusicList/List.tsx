@@ -497,6 +497,11 @@ const List = forwardRef<ListType, ListProps>(
       onMuiltSelectMode()
     }
 
+    // 滚动位置落盘的节流时刻。
+    // 旧实现每个滚动事件（≈16ms 一次）都调一次 saveListPosition —— 内部虽然有 1s
+    // 的写盘节流，但每次都要跑一遍 async initPosition + 改对象 + 起定时器，
+    // 长列表快速滑动时这些微任务会挤占 JS 线程（用户反馈的「滑动掉帧」）。
+    const scrollSaveAtRef = useRef(0)
     const handleScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
       if (listFirstScrollRef.current) {
         listFirstScrollRef.current = false
@@ -505,6 +510,9 @@ const List = forwardRef<ListType, ListProps>(
       // 过滤中列表是「临时视图」：滚动位置属于整表的持久状态，不能在这里写回，
       // 否则搜完退出，整表会被带到搜索结果所在的位置。
       if (filterStateRef.current) return
+      const now = Date.now()
+      if (now - scrollSaveAtRef.current < 500) return
+      scrollSaveAtRef.current = now
       // 同上：滚动位置要存到「这一屏实际显示的列表」上，不能存到全局 activeListId
       // （横屏右栏常驻时两者可能不同，会把位置写到别的歌单上）。
       void saveListPosition(currentListIdRef.current || listState.activeListId, nativeEvent.contentOffset.y)
@@ -519,7 +527,13 @@ const List = forwardRef<ListType, ListProps>(
      * 这里在滚动时暂停入队，停止 120ms 后恢复，恢复时所有挂载中的行会重新取封面。
      */
     const coverResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    // 每帧都 clearTimeout + setTimeout 会持续制造定时器对象；滚动事件 16ms 一次，
+    // 这里限到 150ms 一次，效果相同（停止滚动 120ms 后照样恢复）。
+    const coverPauseAtRef = useRef(0)
     const pauseCoverLoadWhileScrolling = useCallback(() => {
+      const now = Date.now()
+      if (now - coverPauseAtRef.current < 150) return
+      coverPauseAtRef.current = now
       setCoverLoadPaused(true)
       if (coverResumeTimerRef.current) clearTimeout(coverResumeTimerRef.current)
       coverResumeTimerRef.current = setTimeout(() => {
@@ -669,16 +683,21 @@ const List = forwardRef<ListType, ListProps>(
         // 拖动列表则顺手收键盘。
         keyboardShouldPersistTaps='handled'
         keyboardDismissMode='on-drag'
-        maxToRenderPerBatch={20}
-        updateCellsBatchingPeriod={50}
+        // 首屏只挂 12 行（旧值 30）：每行都有封面 Image + 文本 + 图标，一次性挂 30 行
+        // 相当于进歌单瞬间解码 30 张封面，这正是「点进歌单先卡一下」的主因。
+        // 有 getItemLayout，滚动时补渲染不会闪。
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        updateCellsBatchingPeriod={60}
         // key：numColumns 变更（旋转/分屏）时强制重挂载 FlatList——
         // RN 不支持运行中变更 numColumns，直接改值会崩溃；重挂载时数据保存在本组件 state 中不丢失
         key={`cols-${numColumns}`}
         numColumns={numColumns}
         horizontal={false}
-        windowSize={10}
+        // windowSize=8（旧值 10）= 前后各留 4 屏。iOS 的 removeClippedSubviews 关闭时
+        // 窗口越大常驻的行越多，滑动时布局/内存开销越高；8 屏对「快速甩动」仍足够。
+        windowSize={8}
         removeClippedSubviews={false}
-        initialNumToRender={30}
         // iOS 上必须显式设置 scrollEventThrottle，否则滚动事件只在手势结束时
         // 触发一次，VirtualizedList 渲染窗口无法跟随滚动，列表下方一片空白。
         scrollEventThrottle={16}

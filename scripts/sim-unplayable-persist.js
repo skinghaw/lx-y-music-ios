@@ -62,6 +62,10 @@ const invariants = (files) => {
   if (!/flushUnplayableNow\(\)/.test(stripComments(files.controller))) {
     reasons.push('controller 退出流程没有 flushUnplayableNow（判失败后立刻退出会丢）')
   }
+  // 必须等落盘真正完成再退出：saveData 是跨桥异步写，只发起不等待等于没写
+  if (!/await Promise\.all\([\s\S]{0,900}?flushUnplayableNow\(\)/.test(stripComments(files.controller))) {
+    reasons.push('controller 没有 await flushUnplayableNow（退出太快，灰标还是会丢）')
+  }
 
   // C. 版本 + 过期
   if (!/STORE_VERSION/.test(src) || !/data\.v !== STORE_VERSION/.test(src)) {
@@ -177,7 +181,7 @@ checkCase('清理全部缓存时顺手清掉灰色标记', {
 }, '批量流程里调用了 resetUnplayable')
 
 checkCase('退出时不落盘（判失败后立刻退出会丢）', {
-  controller: tamper(REAL.controller, '  try { flushUnplayableNow() } catch {}', ''),
+  controller: tamper(REAL.controller, 'flushUnplayableNow(),', 'void 0,'),
 }, 'flushUnplayableNow')
 
 const missed = cases.filter(([, ok]) => !ok)

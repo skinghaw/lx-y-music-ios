@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { ScrollView, TouchableOpacity, View } from 'react-native'
 
 import PageContent from '@/components/common/PageContent'
@@ -46,6 +46,29 @@ const SETTING_COMPONENTS: Record<SettingScreenIds, ComponentType> = {
   other: Other,
   about: About,
   basic: Basic,
+}
+
+/**
+ * 延后挂载设置子页的内容。
+ *
+ * 背景（2026-11-19 用户反馈「点设置里任意一项进去都可能卡一下」）：
+ * 点分类项会 push 一个新的原生页面，同时 JS 侧把整棵设置子页挂上去 ——
+ * 一个子页往往有几十个分组 / 开关 / 滑块，每一项还各自 useSettingValue 订阅，
+ * 首帧要跑完这些组件的挂载与订阅。它与 push 转场发生在同一帧，互相抢主线程，
+ * 表现就是「点进去卡一下、转场掉帧」。
+ *
+ * 这里让页头/背景立刻出现（转场照常），内容延后 REVEAL_DELAY 再挂载：
+ * 转场结束后才开始那笔重活，用户看到的是「页面滑进来 → 内容随即出现」。
+ */
+const REVEAL_DELAY = 180
+
+const DeferredContent = ({ children }: { children: ReactNode }) => {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => { setReady(true) }, REVEAL_DELAY)
+    return () => { clearTimeout(timer) }
+  }, [])
+  return ready ? <>{children}</> : null
 }
 
 export default memo(({ settingId, componentId }: {
@@ -114,7 +137,9 @@ export default memo(({ settingId, componentId }: {
           // 属性仅 iOS 有效，Android 会忽略（本项目仅 iOS）。
           automaticallyAdjustKeyboardInsets
         >
-          <ActiveScreen />
+          <DeferredContent>
+            <ActiveScreen />
+          </DeferredContent>
         </ScrollView>
       </LandscapeCentered>
       {/* 登录弹窗必须挂在本页面视图树内：RN Modal 仅在宿主视图挂在窗口上时呈现，

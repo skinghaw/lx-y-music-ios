@@ -56,6 +56,16 @@ let loading: Promise<void> | null = null
 // 用户「换到平台 → 立刻锁屏/切后台 → 杀 App」时那一笔就永远不落盘，
 // 下次启动等于没缓存（用户 2026-11-15 反馈「只有在 App 内这个缓存有效」）。
 let flushTimer: number | null = null
+/**
+ * 有未落盘的改动。
+ *
+ * 旧实现用「flushTimer 是否为空」来代替这个语义，有两个漏写的口子：
+ *   ① 定时器到期回调里先把 flushTimer 置 null 再 flush，若这中间又有写入，
+ *      新排的定时器与旧判断互相覆盖；
+ *   ② flushPlatformMatchCacheNow 在 timer 恰好已被清掉时直接 return ——
+ *      「换平台成功 → 立刻退出」那一条就永远不落盘（用户反馈的「重启后缓存没生效」）。
+ */
+let dirty = false
 
 const fillFrom = (data: PlatformMatchCacheFile | null | undefined) => {
   if (!data || data.v !== CACHE_VERSION || !data.items) return 0
@@ -81,7 +91,9 @@ const load = async() => {
     const migrated = fillFrom(legacy)
     if (migrated > 0) {
       log.info(`[platformMatchCache] 已从旧键迁移 ${migrated} 条换平台记录`)
-      flush()
+      // 直接写盘，不走 flush()：此刻 loaded 仍是 false，而 flush() 会等 load 完成
+      // （等自己）—— 会死锁。
+      await writeToDisk()
       void removeData(legacyStorageKey).catch(() => {})
     }
   } catch (err: any) {
@@ -115,28 +127,45 @@ export const ensurePlatformMatchLoaded = async(timeoutMs = 1500): Promise<void> 
   ])
 }
 
-const flush = () => {
+/** 真正写盘（调用方负责保证内存 Map 已经是完整数据） */
+const writeToDisk = async(): Promise<void> => {
+  const items: Record<string, PlatformMatchEntry> = {}
+  for (const [key, entry] of cache) items[key] = entry
+  await saveData(storageKey, { v: CACHE_VERSION, items } satisfies PlatformMatchCacheFile)
+    .catch((err: any) => { log.warn('[platformMatchCache] 落盘失败:', err?.message ?? err) })
+}
+
+const flush = async() => {
   if (flushTimer != null) {
     BackgroundTimer.clearTimeout(flushTimer)
     flushTimer = null
   }
-  const items: Record<string, PlatformMatchEntry> = {}
-  for (const [key, entry] of cache) items[key] = entry
-  void saveData(storageKey, { v: CACHE_VERSION, items } satisfies PlatformMatchCacheFile)
-    .catch((err: any) => { log.warn('[platformMatchCache] 落盘失败:', err?.message ?? err) })
+  if (!dirty) return
+  // ⚠️ 预热还没完成时绝不能写：此时内存 Map 可能还是空的，写下去等于把磁盘上
+  // 已有的换平台记录整份清掉（冷启动 + 用户几秒内就换平台就会踩到）。
+  if (!loaded) {
+    initPlatformMatchCache()
+    if (loading) await loading.catch(() => {})
+  }
+  dirty = false
+  await writeToDisk()
 }
 
-/** 立即落盘（App 进后台 / 退出前调用，覆盖节流窗口内还没写的那一笔） */
-export const flushPlatformMatchCacheNow = () => {
-  if (flushTimer == null) return
-  flush()
+/**
+ * 立即落盘（App 进后台 / 退出前调用，覆盖节流窗口内还没写的那一笔）。
+ * 返回 Promise：退出流程必须先 await 它，否则 saveData 还没写完进程就没了。
+ */
+export const flushPlatformMatchCacheNow = async(): Promise<void> => {
+  await flush()
 }
 
 const scheduleFlush = () => {
+  dirty = true
   if (flushTimer != null) return
   // BackgroundTimer：切后台后依然会到期，保证「换平台后立刻锁屏」也能写入磁盘
   flushTimer = BackgroundTimer.setTimeout(() => {
-    flush()
+    flushTimer = null
+    void flush()
   }, FLUSH_DELAY)
 }
 
@@ -196,6 +225,7 @@ export const getPlatformMatchCacheKeys = () => [...cache.keys()]
 /** 清空（清理缓存页「换平台匹配缓存」用） */
 export const clearPlatformMatchCache = async() => {
   cache.clear()
+  dirty = false
   if (flushTimer != null) {
     BackgroundTimer.clearTimeout(flushTimer)
     flushTimer = null
@@ -216,5 +246,5 @@ initPlatformMatchCache()
 // —— 用户实测「换源后直接锁屏，下次启动这条缓存就没了」。
 AppState.addEventListener('change', (state) => {
   if (state === 'active') return
-  flushPlatformMatchCacheNow()
+  void flushPlatformMatchCacheNow()
 })

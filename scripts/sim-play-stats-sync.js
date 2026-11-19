@@ -78,9 +78,13 @@ const invariants = (files) => {
     reasons.push('合并没有取 max（同一份数据同步多次会越滚越大）')
   }
 
-  // E. 退出前补一次落盘
-  if (!/void flushPlayStats\(\)/.test(controller)) {
+  // E. 退出前补一次落盘（并且必须等它写完再退出进程：saveData 是跨桥异步写，
+  //    只发起不等待，进程结束时那一笔往往还没落盘）
+  if (!/flushPlayStats\(\)/.test(controller)) {
     reasons.push('handleExitApp 没有 flushPlayStats（听完一首就退出会丢最后一段时长）')
+  }
+  if (!/await Promise\.all\([\s\S]{0,900}?flushPlayStats\(\)/.test(controller)) {
+    reasons.push('handleExitApp 没有 await flushPlayStats（退出太快会丢最后一段时长）')
   }
 
   return reasons
@@ -179,7 +183,7 @@ checkCase('去掉前台判断（后台白刷失败日志）', {
 }, '没有前台判断')
 
 checkCase('退出不补落盘（丢最后一段时长）', {
-  controller: tamper(REAL.controller, 'void flushPlayStats()', 'void 0'),
+  controller: tamper(REAL.controller, 'flushPlayStats(),', 'void 0,'),
 }, '没有 flushPlayStats')
 
 const missed = cases.filter(([, ok]) => !ok)

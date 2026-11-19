@@ -54,6 +54,8 @@ const cache = new Map<string, AudioSourceMatchEntry>()
 let loaded = false
 let loading: Promise<void> | null = null
 let flushTimer: number | null = null
+/** 有未落盘的改动（同 platformMatchCache：不能用 flushTimer 代替这个语义） */
+let dirty = false
 
 const load = async() => {
   try {
@@ -94,26 +96,41 @@ export const ensureAudioSourceMatchLoaded = async(timeoutMs = 1000): Promise<voi
   ])
 }
 
-const flush = () => {
+const writeToDisk = async(): Promise<void> => {
+  const items: Record<string, AudioSourceMatchEntry> = {}
+  for (const [key, entry] of cache) items[key] = entry
+  await saveData(storageKey, { v: CACHE_VERSION, items } satisfies AudioSourceMatchFile)
+    .catch((err: any) => { log.warn('[audioSourceMatchCache] 落盘失败:', err?.message ?? err) })
+}
+
+const flush = async() => {
   if (flushTimer != null) {
     BackgroundTimer.clearTimeout(flushTimer)
     flushTimer = null
   }
-  const items: Record<string, AudioSourceMatchEntry> = {}
-  for (const [key, entry] of cache) items[key] = entry
-  void saveData(storageKey, { v: CACHE_VERSION, items } satisfies AudioSourceMatchFile)
-    .catch((err: any) => { log.warn('[audioSourceMatchCache] 落盘失败:', err?.message ?? err) })
+  if (!dirty) return
+  // 预热未完成时写盘 = 用空的 Map 覆盖磁盘（冷启动后立刻换源就会踩到，
+  // 用户看到的正是「重启后一条换音源记录都没有」）。
+  if (!loaded) {
+    initAudioSourceMatchCache()
+    if (loading) await loading.catch(() => {})
+  }
+  dirty = false
+  await writeToDisk()
 }
 
-export const flushAudioSourceMatchCacheNow = () => {
-  if (flushTimer == null) return
-  flush()
+export const flushAudioSourceMatchCacheNow = async(): Promise<void> => {
+  await flush()
 }
 
 const scheduleFlush = () => {
+  dirty = true
   if (flushTimer != null) return
   // BackgroundTimer：切后台后仍会到期，保证「换音源成功 → 立刻锁屏」也写盘
-  flushTimer = BackgroundTimer.setTimeout(() => { flush() }, FLUSH_DELAY)
+  flushTimer = BackgroundTimer.setTimeout(() => {
+    flushTimer = null
+    void flush()
+  }, FLUSH_DELAY)
 }
 
 const trim = () => {
@@ -177,6 +194,7 @@ export const getAudioSourceMatchCacheCount = () => cache.size
 
 export const clearAudioSourceMatchCache = async() => {
   cache.clear()
+  dirty = false
   if (flushTimer != null) {
     BackgroundTimer.clearTimeout(flushTimer)
     flushTimer = null
@@ -190,5 +208,5 @@ initAudioSourceMatchCache()
 
 AppState.addEventListener('change', (state) => {
   if (state === 'active') return
-  flushAudioSourceMatchCacheNow()
+  void flushAudioSourceMatchCacheNow()
 })

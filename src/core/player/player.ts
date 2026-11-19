@@ -35,6 +35,7 @@ import { getUnifiedPlaybackState } from '@/plugins/player/engine'
 import { markTimeoutExitInteraction } from './timeoutExit'
 import { filterList } from './utils'
 import { getQualityOverride, setQualityOverride } from './qualityOverride'
+import { ensureAudioSourceForMusic } from './audioSourcePriority'
 import { resetPlayFailureGuard } from './autoSkipGuard'
 import { markUserPaused } from './playIntent'
 import { learnPlayedQuality } from './qualityLearn'
@@ -385,7 +386,18 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
     updatePlayProgress(restoreSeek.time, playerState.progress.maxPlayTime)
     global.app_event.seekLyric(restoreSeek.time)
   }
-  void getMusicPlayUrl(musicInfo, isRefresh, false, quality).then(async(result) => {
+  /**
+   * 新歌起播前先把音源切到「这首歌该用的那个」。
+   *
+   *   · 有「靠某个备用源救活过」的记录 → 直接切到它（一次到位，不用再走一轮失败链）；
+   *   · 没有记录 → 回主源（上一首若用过备用源，这里切回来，其他歌不受影响）。
+   *
+   * **只在非 refresh 路径做**：刷新地址 / 降音质 / 失败链换源都是「同一首歌的重取」，
+   * 这里再动音源就会把失败链刚切好的备用源立刻切回主源，换音源永远不生效。
+   * 详见 core/player/audioSourcePriority.ts。
+   */
+  const audioSourceReady = isRefresh ? Promise.resolve() : ensureAudioSourceForMusic(musicInfo.id)
+  void audioSourceReady.then(async() => await getMusicPlayUrl(musicInfo, isRefresh, false, quality)).then(async(result) => {
     if (!result) return
     const currentTime = await currentTimePromise
     // 一次性消费：无论这次加载的是不是被恢复的那首歌，都清掉这个全局值
