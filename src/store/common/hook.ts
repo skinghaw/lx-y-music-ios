@@ -147,13 +147,35 @@ export const useScreenCovered = (componentId?: string) => {
 export const useAppActive = () => {
   const [active, update] = useState(() => AppState.currentState === 'active')
   useEffect(() => {
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null
     const sub = AppState.addEventListener('change', (next) => {
       const nextActive = next === 'active'
       // 依赖 useState 的同值 bail-out：AppState 变化相对频繁（控制中心 / 来电横幅 /
       // 切换器手势都会发 inactive），只有真跨过「前台↔非前台」边界才让消费者重渲染。
-      update((prev) => (prev === nextActive ? prev : nextActive))
+      if (!nextActive) {
+        if (resumeTimer != null) {
+          clearTimeout(resumeTimer)
+          resumeTimer = null
+        }
+        update(false)
+        return
+      }
+      // 回前台延后一拍再开动画（2026-11-19）。
+      //
+      // 用户实测「从后台打开 App 时，横屏点播放页/返回要等一两秒才有反应」：`active`
+      // 一翻 true，所有订阅者（封面旋转、跑马灯、「正在播放」跳动条、歌词 ticker…）
+      // 会同时重建动画并在同一帧提交，把第一次点击的处理挤到后面。
+      // 动画晚 200ms 恢复肉眼无感，但用户回前台后的第一下点击能立刻响应。
+      if (resumeTimer != null) clearTimeout(resumeTimer)
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null
+        update(true)
+      }, 200)
     })
-    return () => { sub.remove() }
+    return () => {
+      if (resumeTimer != null) clearTimeout(resumeTimer)
+      sub.remove()
+    }
   }, [])
   return active
 }

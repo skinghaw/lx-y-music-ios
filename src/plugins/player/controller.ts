@@ -9,7 +9,7 @@ import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import { pauseNowPlaying, playNowPlaying, reportNowPlayingBridgeFailure } from '@/utils/nativeModules/nowPlaying'
 import { startPreload, stopPreload } from '@/core/player/preload'
-import { savePlayInfo } from '@/utils/data'
+import { savePlayInfo, flushPlayHistoryNow } from '@/utils/data'
 import { notePlayFailure, resetPlayFailureGuard, shouldStopAutoSkip } from '@/core/player/autoSkipGuard'
 import { getTargetPlayQuality } from '@/core/player/qualityOverride'
 import { markUnplayable, clearUnplayable, flushUnplayableNow } from '@/core/player/unplayable'
@@ -61,6 +61,9 @@ const handleExitApp = async(reason: string) => {
     // 听歌统计同样有 5 秒落盘节流：不补这一次，「听完一首就杀 App」会丢掉最后一段
     // 时长（统计同步依赖这条数据，见 core/playStats.ts / core/sync/webdavSync.ts）。
     flushPlayStats(),
+    // 播放历史改成内存缓存 + 800ms 合并落盘（2026-11-19，见 utils/data.ts）：
+    // 不补这一次，「刚听完一首就退出」这条历史会丢。
+    flushPlayHistoryNow(),
   ]).catch(() => {})
   // 对齐上游 usePlaybackPersistence 的 beforeunload 兜底：退出前把当前进度落盘。
   // time 按开关取值（关闭「记住播放进度」存 0，下次从头播），与常规保存一致
@@ -174,7 +177,7 @@ export const initUnifiedPlayerController = () => {
   // 每一步恢复动作的等待时长（默认 10s）。取链本身另有 playUrlTimeout 硬上界
   // （core/player/player.ts 的 withPlayUrlDeadline），这里只管「动作下发后多久没出声
   // 就算这一步失败、进入下一步」。
-  const STEP_TIMEOUT_DEFAULT_SEC = 8
+  const STEP_TIMEOUT_DEFAULT_SEC = 5
   /**
    * 后台时把每一步的等待时间放大。
    *

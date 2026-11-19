@@ -163,7 +163,7 @@ const isStaleMusicLoad = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem):
 //
 // 所以给整条链加一个硬上界：到点就按失败处理（reject），让 controller 的
 // 「降音质 / 换源 / 跳下一首」兜底立即接管。默认 30s 可在设置里调。
-const PLAY_URL_TIMEOUT_DEFAULT_SEC = 30
+const PLAY_URL_TIMEOUT_DEFAULT_SEC = 12
 const PLAY_URL_TIMEOUT_MIN_SEC = 8
 const getPlayUrlTimeoutMs = () => {
   const sec = Number(settingState.setting['player.playUrlTimeout'])
@@ -203,7 +203,9 @@ let cancelDelayRetry: (() => void) | null = null
 const delayRetry = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh = false, quality?: LX.Quality): Promise<PlayUrlInfo | null> => {
   // if (cancelDelayRetry) cancelDelayRetry()
   return new Promise<PlayUrlInfo | null>((resolve, reject) => {
-    const time = getRandom(2, 6)
+    // 限流重试的等待：2~6s 在移动端体感就是「点了没反应、然后突然开始」。
+    // 缩到 1~3s，配合最多一次重试，最坏也只多等 3 秒。
+    const time = getRandom(1, 3)
     setStatusText(global.i18n.t('player__getting_url_delay_retry', { time }))
     // ⚠️ BackgroundTimer：被平台限流时这个延时重试经常发生在锁屏 / 切后台之后，
     // 普通 setTimeout 会被 iOS 冻结 —— 重试永远不执行，这首歌（以及同平台的其它歌）

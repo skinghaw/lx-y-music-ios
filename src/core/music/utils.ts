@@ -204,10 +204,12 @@ export const getOtherSource = async(
     // 用 BackgroundTimer 会为整段 12s 申请后台任务断言（阻止挂起 = 净耗电）。
     let timeout: ReturnType<typeof setTimeout> | null = setTimeout(() => {
       timeout = null
-      userApiLog.error('[在线匹配源] 搜索超时 (12秒)')
+      userApiLog.error('[在线匹配源] 搜索超时 (8秒)')
       userApiLog.error(`[在线匹配源] 超时详情 - 歌曲: ${originalName} - 歌手: ${originalSinger}`)
       reject(new Error('find music timeout'))
-    }, 12_000)
+    // 2026-11-19 12s → 8s：这段等待期间界面完全停在「缓冲中」，用户实测
+    // 「取两次地址要八秒十秒」。五个平台的搜索正常 2~4s 就有结果，8s 已经是很宽的上限。
+    }, 8_000)
     findMusic(searchMusicInfo)
       .then((otherSource) => {
         userApiLog.info(`[在线匹配源] findMusic 返回结果，原始数量: ${otherSource.length}`)

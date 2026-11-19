@@ -121,10 +121,20 @@ const defaultSetting: LX.AppSetting = {
   'player.failoverSkipLimit': 4,
   // 单首歌曲「取播放地址」的总时长上限（秒）。到点按失败处理，交给换音源 / 换平台 / 降音质 /
   // 跳下一首 —— 旧实现没有任何总超时，个别歌会一直卡在「缓冲中」（见 core/player/player.ts）。
-  'player.playUrlTimeout': 20,
+  //
+  // 2026-11-19 20s → 12s：用户实测「就取两次地址，要等八秒十秒」，20s 意味着一次
+  // 「平台没资源」的歌要盯着缓冲条半分钟。12s 足够覆盖正常的跨平台搜索 + 取链，
+  // 真取不到就早点交给下一步（换源通常一次就能出声，比在这干等快得多）。
+  'player.playUrlTimeout': 12,
   // 失败处理链**每一步**的等待时长（秒）：动作下发后这么久还没出声，就判定这一步失败、
   // 进入链里的下一步。最后一步（下一首）走完仍失败才会标记灰色并跳歌。
-  'player.failoverStepTimeout': 8,
+  //
+  // 2026-11-19 8s → 5s：同上的体感问题。5s 仍比一次正常取链（通常 1~3s）留有余量，
+  // 但不会让用户在一次无效尝试上等满 8 秒。
+  'player.failoverStepTimeout': 5,
+  // 上面两个超时做过一次「旧默认值 → 新默认值」的纠正（见 config/setting.ts）。
+  // 打标记防止把用户自己调过的值改回去。
+  'player.timeoutTunedV2': false,
   // 播放失败时的自动切换策略（见 config/playStrategy.ts）。
   // 默认「自动切换音源」，与上游 allowToggleSource 恒为 true 的既有行为一致：
   // 老用户升级后不会突然失去「取不到地址就换平台」的能力。

@@ -46,12 +46,15 @@ const Image = memo(({ url, resizeMode = 'cover', style, onError, nativeID }: Ima
     setError(false)
   }, [url])
 
-  // 当应用从后台返回前台时，重置错误状态以重试加载图片
+  // 当应用从后台返回前台时，重置错误状态以重试加载图片。
+  //
+  // ⚠️ 只在**确实加载失败过**时才注册监听（2026-11-19）：旧实现无条件注册，
+  // 横屏一个歌单屏上就有几十上百个 `Image`，每个都挂一个 AppState 监听 →
+  // 回前台时同步跑几十上百个回调，正好撞在「回前台第一下点击」上。
   useEffect(() => {
+    if (!isError) return
     const subscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active' && isError) {
-        setError(false)
-      }
+      if (nextState === 'active') setError(false)
     })
     return () => { subscription.remove() }
   }, [isError])

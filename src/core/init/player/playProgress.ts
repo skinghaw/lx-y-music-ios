@@ -6,7 +6,7 @@ import { setMaxplayTime, setNowPlayTime } from '@/core/player/progress'
 import { getTimelineDuration } from '@/core/player/timeline'
 import { setCurrentTime, getDuration, getPosition, getPositionStamped, getPlaybackEngineState, elapsedSnapshotFields } from '@/plugins/player/utils'
 import { formatPlayTime2 } from '@/utils/common'
-import { savePlayInfo } from '@/utils/data'
+import { savePlayInfo, flushPlayHistoryNow } from '@/utils/data'
 import { throttleBackgroundTimer } from '@/utils/tools'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
@@ -816,6 +816,9 @@ export default () => {
     // 锁屏 / 后台继续统计听歌时长：开一段墙钟记账（前台 1s 慢校准已被 clearUpdateTimeout
     // 停掉），并挂一颗 3 分钟一次的兜底落盘，防止后台进程被杀时丢太多。
     if (playerState.isPlay && playerState.musicInfo.id) startBackgroundAccrual()
+    // 播放历史是 800ms 合并落盘的（见 utils/data.ts）：退后台补一次，
+    // 免得「听完一首立刻锁屏、然后被系统回收」丢掉这一条。
+    void flushPlayHistoryNow().catch(() => {})
     startBackgroundFlush()
   }
 

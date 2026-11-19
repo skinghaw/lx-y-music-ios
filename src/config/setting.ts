@@ -195,6 +195,16 @@ export const initSetting = async() => {
     setting['player.cacheMusicUrl.legacyReset'] = true
   }
 
+  // 取链超时收紧（2026-11-19 用户反馈「取两次播放地址要八秒十秒，太久」）。
+  // 旧默认 20s / 8s；新默认 12s / 5s。存量用户的设置里还写着旧值，光改
+  // defaultSetting 对他们无效 —— 这里一次性纠正，**只纠正仍等于旧默认值的**，
+  // 用户自己调过的（比如 30）保留。
+  if (setting && setting['player.timeoutTunedV2'] !== true) {
+    if (Number(setting['player.playUrlTimeout']) === 20) setting['player.playUrlTimeout'] = 12
+    if (Number(setting['player.failoverStepTimeout']) === 8) setting['player.failoverStepTimeout'] = 5
+    setting['player.timeoutTunedV2'] = true
+  }
+
   const updatedSetting = updateSetting(setting, true)
 
   // 导航顺序迁移：以当前 NAV_MENUS 为权威来源，把后续新增的菜单项

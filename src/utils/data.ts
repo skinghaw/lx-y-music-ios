@@ -11,6 +11,8 @@ import { DEFAULT_SETTING, LIST_IDS, storageDataPrefix, type NAV_ID_Type } from '
 import { shouldCacheLyric, shouldCacheMusicUrl } from '@/core/cachePolicy'
 import { getCachedMusicUrl, saveCachedMusicUrl, clearCachedMusicUrl } from './musicUrlCache'
 import { throttle } from './common'
+import { log } from '@/utils/log'
+import BackgroundTimer from 'react-native-background-timer'
 export { storageDataPrefix }
 // import { gzip, ungzip } from '@/utils/nativeModules/gzip'
 // import { readFile, writeFile, temporaryDirectoryPath, unlink } from '@/utils/fs'
@@ -514,12 +516,84 @@ export const getPlayInfo = async() => {
   return getData<LX.Player.SavedPlayInfo | null>(playInfoStorageKey)
 }
 
+/**
+ * 播放历史的内存缓存 + 写盘节流。
+ *
+ * ## 为什么要加（用户 2026-11-19 反馈「刚切歌缓冲时点击反应慢 1~2 秒」）
+ *
+ * 历史表最多 5000 条，每条形如 `{ id, musicInfo, playedAt, playTime, maxTime, listId, source }`，
+ * 其中 `musicInfo` 是完整的歌曲对象（含 meta、音质表、封面地址…）。整表序列化后通常
+ * 有几 MB，`JSON.parse` 在 Hermes 上要几十到几百毫秒 —— 而且是**主 JS 线程同步跑**，
+ * 期间点击事件的回调只能排队，表现就是「列表能滑（原生滚动不经过 JS），点按钮要等一两秒」。
+ *
+ * 旧实现每次 `getPlayHistory()` 都跨桥读 AsyncStorage 再 parse 一遍：切歌时 CarPlay
+ * 快照一次、播放历史记录一次、WebDAV 统计再一次，叠加起来正好卡在「刚切歌缓冲」这一刻。
+ *
+ * 现在：读内存、写内存；落盘合并成 800ms 一次（BackgroundTimer，退后台照样会到期），
+ * 退出/进后台时 `flushPlayHistoryNow()` 补一次，行为与「立即写」等价。
+ *
+ * 返回的是**浅拷贝**：调用方（`core/player/playHistory.ts` 等）拿到后会 unshift/splice
+ * 再 savePlayHistory 回来，共享同一个数组会让「读-改-写」之间互相踩。
+ */
+const PLAY_HISTORY_FLUSH_DELAY = 800
+let playHistoryCache: LX.Player.PlayHistoryItem[] | null = null
+let playHistoryLoading: Promise<LX.Player.PlayHistoryItem[]> | null = null
+let playHistoryDirty = false
+let playHistoryFlushTimer: number | null = null
+
+const loadPlayHistory = async(): Promise<LX.Player.PlayHistoryItem[]> => {
+  if (playHistoryCache) return playHistoryCache
+  if (!playHistoryLoading) {
+    playHistoryLoading = getData<LX.Player.PlayHistoryItem[] | null>(playHistoryStorageKey)
+      .then((history) => {
+        playHistoryCache = Array.isArray(history) ? history : []
+        return playHistoryCache
+      })
+      .finally(() => { playHistoryLoading = null })
+  }
+  // 读失败时**不缓存空数组**：否则下一次 save 会用空表覆盖磁盘上的完整历史
+  return playHistoryLoading
+}
+
+const flushPlayHistory = async(): Promise<void> => {
+  if (playHistoryFlushTimer != null) {
+    BackgroundTimer.clearTimeout(playHistoryFlushTimer)
+    playHistoryFlushTimer = null
+  }
+  if (!playHistoryDirty || !playHistoryCache) return
+  playHistoryDirty = false
+  await saveData(playHistoryStorageKey, playHistoryCache).catch((err: any) => {
+    // 写失败要把脏标记放回去，否则这一批改动永远不会重试
+    playHistoryDirty = true
+    throw err
+  })
+}
+
+const schedulePlayHistoryFlush = () => {
+  if (playHistoryFlushTimer != null) return
+  playHistoryFlushTimer = BackgroundTimer.setTimeout(() => {
+    playHistoryFlushTimer = null
+    void flushPlayHistory().catch((err: any) => {
+      log.warn('[playHistory] 落盘失败:', err?.message ?? err)
+    })
+  }, PLAY_HISTORY_FLUSH_DELAY)
+}
+
+/** 立即落盘（进后台 / 退出 / 同步前调用） */
+export const flushPlayHistoryNow = async(): Promise<void> => {
+  await flushPlayHistory()
+}
+
 export const savePlayHistory = async(history: LX.Player.PlayHistoryItem[]) => {
-  return saveData(playHistoryStorageKey, history)
+  // 只写内存：5000 条的 JSON.stringify 同样是主线程同步开销，合并到下一次落盘
+  playHistoryCache = history.slice()
+  playHistoryDirty = true
+  schedulePlayHistoryFlush()
 }
 
 export const getPlayHistory = async() => {
-  return getData<LX.Player.PlayHistoryItem[] | null>(playHistoryStorageKey).then((history) => history ?? [])
+  const history = await loadPlayHistory()
+  return history.slice()
 }
 
 /**

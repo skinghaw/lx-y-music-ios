@@ -14,6 +14,27 @@ interface AddPlayHistoryParams {
 
 let addPlayHistoryQueue = Promise.resolve()
 
+/**
+ * 播放历史变化 → 歌单同步，但**合并到 5 分钟一次**。
+ *
+ * 每次「听满一首歌」都会写一条历史。原来这里直接 `markListsChanged()`，语义是
+ * 「歌单数据变了」→ 15 秒后上传整份 `playlists.json`（含最多 5000 条历史）。
+ * 用户 2026-11-19 反馈「刚切歌时点不动」：那次上传要在主线程 `JSON.stringify`
+ * 几 MB 的对象，正好撞在切歌后用户开始操作的窗口里；同时也是相册式流量消耗。
+ *
+ * 历史不是强实时数据：本机已经落盘，云端晚几分钟拿到没有影响。真正需要「立刻同步」
+ * 的是听歌统计（走 `markPlayStatsChanged` 的独立通道，2 分钟节流、只传统计文件）。
+ */
+const HISTORY_SYNC_DELAY = 5 * 60 * 1000
+let historySyncTimer: ReturnType<typeof setTimeout> | null = null
+const markListsChangedByHistory = () => {
+  if (historySyncTimer != null) return
+  historySyncTimer = setTimeout(() => {
+    historySyncTimer = null
+    markListsChanged()
+  }, HISTORY_SYNC_DELAY)
+}
+
 const getHistoryDay = (time: number) => {
   const date = new Date(time)
   const y = date.getFullYear()
@@ -66,7 +87,8 @@ const addPlayHistoryInternal = async({
 
   await savePlayHistory(history)
   global.app_event.playHistoryUpdated()
-  markListsChanged()
+  // 合并到 5 分钟一次（见 markListsChangedByHistory 的注释）
+  markListsChangedByHistory()
 }
 
 export const addPlayHistory = async(params: AddPlayHistoryParams) => {
@@ -98,15 +120,23 @@ export const removePlayHistoryItems = async({
   musicIds?: string[]
 }): Promise<number> => {
   if (!entryIds.length && !musicIds.length) return 0
-  const history = await getPlayHistory()
-  const entrySet = new Set(entryIds)
-  const musicSet = new Set(musicIds)
-  const next = history.filter(item => !entrySet.has(item.id) && !musicSet.has(item.musicInfo.id))
-  const removed = history.length - next.length
-  if (!removed) return 0
-  await savePlayHistory(next)
-  global.app_event.playHistoryUpdated()
-  return removed
+  // 与 addPlayHistory 共用同一条串行队列（2026-11-19）。
+  // 历史现在是「读内存 → 改 → 写内存」，两边并发就是经典的 read-modify-write 丢更新：
+  // 一边删了一条、另一边用旧快照加了一首，删除结果被覆盖回去。
+  const task = async() => {
+    const history = await getPlayHistory()
+    const entrySet = new Set(entryIds)
+    const musicSet = new Set(musicIds)
+    const next = history.filter(item => !entrySet.has(item.id) && !musicSet.has(item.musicInfo.id))
+    const removed = history.length - next.length
+    if (!removed) return 0
+    await savePlayHistory(next)
+    global.app_event.playHistoryUpdated()
+    return removed
+  }
+  const nextTask = addPlayHistoryQueue.catch(() => {}).then(task)
+  addPlayHistoryQueue = nextTask.then(() => undefined, () => undefined)
+  return nextTask
 }
 
 /** 清空全部播放历史 */

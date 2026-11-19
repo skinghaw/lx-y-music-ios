@@ -30,15 +30,17 @@ const SKIP_LIMIT_OPTIONS = [
 ]
 
 const URL_TIMEOUT_OPTIONS = [
-  { value: 10, labelKey: 'setting_play_url_timeout_10' },
+  { value: 8, labelKey: 'setting_play_url_timeout_8' },
+  { value: 12, labelKey: 'setting_play_url_timeout_12' },
   { value: 15, labelKey: 'setting_play_url_timeout_15' },
   { value: 20, labelKey: 'setting_play_url_timeout_20' },
   { value: 30, labelKey: 'setting_play_url_timeout_30' },
 ]
 
-// 失败链每一步的等待时长。太短会导致「刚换源就判失败」，太长会让用户觉得卡住，
-// 默认 12s：一次换源搜索 + 起播通常 3~8s，留出余量。
-const STEP_TIMEOUT_OPTIONS = [8, 12, 18, 25]
+// 失败链每一步的等待时长。太短会导致「刚换源就判失败」，太长会让用户觉得卡住。
+// 默认 5s（2026-11-19：用户实测 8s 一步就是「点了没反应」的体感来源）；
+// 一次换源搜索 + 起播通常 2~4s，5s 留了一点余量；网络慢的用户可以调大。
+const STEP_TIMEOUT_OPTIONS = [5, 8, 12, 18]
 
 const OptionRow = ({ label, current, value, onChange }: {
   label: string

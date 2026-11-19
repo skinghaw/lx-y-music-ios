@@ -73,7 +73,7 @@ const scoreCandidate = (
 }
 
 /** 单次搜索的硬上界：接口挂住时不能让整批刷新永远卡死（见下方 refreshMusicInfoList 注释） */
-const SEARCH_TIMEOUT = 8000
+const SEARCH_TIMEOUT = 5000
 
 const withTimeout = async<T,>(promise: Promise<T>, ms: number, label: string): Promise<T | null> => {
   return await new Promise<T | null>((resolve) => {
