@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import Search from '../Views/Search'
 import SongList from '../Views/SongList'
 import Mylist from '../Views/Mylist'
@@ -45,6 +45,26 @@ const FULLWIDTH_LANDSCAPE_IDS = new Set([
   // 「搜索」结果页点击歌单后内嵌 SonglistDetail 分栏，需铺满右栏
   'nav_search',
 ])
+
+/**
+ * 切页后延后挂载右栏内容（iPad 横屏专用，2026-11-19 用户反馈「点设置或推荐都卡」）。
+ *
+ * 横屏不是 PagerView：切 tab / 切分类只是把右栏组件换一棵子树，旧组件卸载、
+ * 新组件在同一帧整棵挂载（推荐页有多个横向书架、设置页有几十个开关滑块），
+ * 与点击后的首帧渲染抢主线程 → 掉帧。先渲染空占位让左栏/底栏的选中态立刻生效，
+ * REVEAL_DELAY 后再挂载内容。
+ */
+const REVEAL_DELAY = 120
+
+const DeferredPage = ({ pageKey, children }: { pageKey: string, children: ReactNode }) => {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    setReady(false)
+    const timer = setTimeout(() => { setReady(true) }, REVEAL_DELAY)
+    return () => { clearTimeout(timer) }
+  }, [pageKey])
+  return ready ? <>{children}</> : null
+}
 
 const Main = () => {
   const [id, setId] = useState(commonState.navActiveId)
@@ -105,7 +125,11 @@ const Main = () => {
     }
   }, [id])
 
-  return FULLWIDTH_LANDSCAPE_IDS.has(id) ? component : <LandscapeCentered>{component}</LandscapeCentered>
+  return (
+    <DeferredPage pageKey={id}>
+      {FULLWIDTH_LANDSCAPE_IDS.has(id) ? component : <LandscapeCentered>{component}</LandscapeCentered>}
+    </DeferredPage>
+  )
 }
 
 export default Main

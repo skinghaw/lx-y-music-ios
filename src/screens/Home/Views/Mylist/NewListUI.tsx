@@ -322,6 +322,8 @@ export default memo(() => {
   const [showMusicList, setShowMusicList] = useState(false)
   const [isTouchingDragHandle, setIsTouchingDragHandle] = useState(false)
   const isFirstLoadRef = useRef(true)
+  // 上一次「从别的页面返回 Home」时重算歌单信息的时刻（60s 节流用）
+  const lastAppearRefreshRef = useRef(0)
 
   const showMusicListRef = useRef(false)
   useEffect(() => {
@@ -458,9 +460,20 @@ export default memo(() => {
       // fetchListInfo 失败时返回 null（见其 catch 分支），Map 的类型必须允许 null，
       // 否则与「失败返回 null」的实现不一致（下面取用时已用可选链 fresh?. 兜底）。
       const fetched = new Map<string, { cover: string, total: number } | null>()
-      for (const list of allList) {
-        fetched.set(list.id, await fetchListInfo(list.id))
+      // 并发读 3 个（旧实现是串行 for-await）：每个 fetchListInfo 都要读一份歌单的
+      // 全量歌曲数据算封面/总数，歌单一多（十几二十个）就是串行读十几遍存储 ——
+      // 这是「回到我的页面/歌单页卡一下」的主要来源（用户 2026-11-19 反馈，iPad 横屏）。
+      // 限制并发而不是 Promise.all：同时读太多会把主线程的 JSON 解析一次性堆满。
+      const lists = allList
+      let cursor = 0
+      const worker = async() => {
+        while (cursor < lists.length) {
+          const item = lists[cursor]
+          cursor += 1
+          fetched.set(item.id, await fetchListInfo(item.id))
+        }
       }
+      await Promise.all(Array.from({ length: Math.min(3, lists.length) }, worker))
       // 合并旧值：封面获取失败/为空（网络抖动、WebDAV 歌单首曲无封面且动态补全
       // 失败）时 fresh.cover 是空字符串——`??` 只对 null/undefined 回退，空串会把
       // 上一次成功的封面洗掉（行呈 LX 占位 + 整行发灰的「卡住」观感），必须用 ||
@@ -493,6 +506,12 @@ export default memo(() => {
     const subscription = Navigation.events().registerComponentDidAppearListener(({ componentId: appearedId }) => {
       const homeId = commonState.componentIds.find(c => c.name === 'home')?.id
       if (appearedId === homeId && !isFirstLoadRef.current) {
+        // 60s 节流：横屏下 Home 常驻，从任何 push 页面返回都会触发 appear，
+        // 每次都重新算一遍所有歌单的封面/总数（并发读多份存储）没有必要 ——
+        // 歌单增删会走 mylistUpdated 广播（依赖 allList 的那个 effect 会重算）。
+        const now = Date.now()
+        if (now - lastAppearRefreshRef.current < 60_000) return
+        lastAppearRefreshRef.current = now
         void refreshListInfo(true)
       }
     })
