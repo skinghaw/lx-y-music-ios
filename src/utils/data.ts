@@ -795,6 +795,24 @@ export const saveWyUidCache = async(hashedCookie: string, uid: string, vipType: 
   await saveData(wyUidCachePrefix + hashedCookie, { uid, vipType })
 }
 
+// —— 推荐页「推荐歌单」磁盘缓存（2026-11-20 用户要求：推荐页缓存内容，避免每次冷启动
+// 进来都重新联网加载而卡顿）。与「每日推荐相似歌曲」的 similarSongsCache 分开：
+// 这里存的是推荐页顶部「推荐歌单」横架那一批歌单卡片（按平台分键）。
+const discoverySquareCacheKey = storageDataPrefix.discoverySquareCache
+export interface DiscoverySquareCache {
+  /** 平台 → 歌单卡片列表 */
+  bySource: Record<string, any[]>
+  /** 写入时间（毫秒），用于判断是否需要后台刷新 */
+  updatedAt: number
+}
+
+export const getDiscoverySquareCache = async(): Promise<DiscoverySquareCache | null> =>
+  getData<DiscoverySquareCache>(discoverySquareCacheKey)
+
+export const saveDiscoverySquareCache = async(cache: DiscoverySquareCache) => {
+  await saveData(discoverySquareCacheKey, cache)
+}
+
 const similarSongsCacheKey = storageDataPrefix.similarSongsCache
 export interface DailyRecCacheItem {
   dailySong: LX.Music.MusicInfoOnline

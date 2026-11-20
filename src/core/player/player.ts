@@ -1,6 +1,7 @@
 import BackgroundTimer from 'react-native-background-timer'
 import { isInitialized, initial as playerInitial, isEmpty, setPause, setPlay, setResource, setStop, initTrackInfo, getPosition } from '@/plugins/player'
 import {
+  setIsPlay,
   setStatusText,
 } from '@/core/player/playStatus'
 import { setProgress as updatePlayProgress } from '@/core/player/progress'
@@ -484,6 +485,12 @@ const handleRestorePlay = async(restorePlayInfo: LX.Player.SavedPlayInfo) => {
     void initTrackInfo(musicInfo, playerState.musicInfo)
   } else {
     guardLog('启动恢复：开关关闭，不装载引擎轨道（保持暂停态）')
+    // 2026-11-20 用户反馈「划掉后台重开会继续播放（没开启动自动播放）」。
+    // 根因：开关关闭时旧逻辑只不装载轨道，却没显式把「播放状态」钉成暂停 ——
+    // 若引擎（RNTP）因 iOS 音频会话残留 / 其他路径已处于「播放中」，这里不纠正
+    // 就会继续出声。显式置 false + 兜底暂停引擎，确保重开必为暂停态。
+    setIsPlay(false)
+    if (isInitialized()) void setPause().catch(() => {})
   }
 
   void getPicPath({ musicInfo, listId: playMusicInfo.listId }).then((url: string) => {

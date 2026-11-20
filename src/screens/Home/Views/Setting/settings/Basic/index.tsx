@@ -10,6 +10,7 @@ import IsAllowProgressBarSeek from './IsAllowProgressBarSeek'
 import IsShowBackBtn from './IsShowBackBtn'
 import IsShowExitBtn from './IsShowExitBtn'
 import DrawerLayoutPosition from './DrawerLayoutPosition'
+import StartupPage from './StartupPage'
 
 export default memo(() => {
   return (
@@ -21,6 +22,7 @@ export default memo(() => {
         </>
       ) : null}
       <IsAllowProgressBarSeek />
+      <StartupPage />
       <DrawerLayoutPosition />
       <Language />
       <FontSize />

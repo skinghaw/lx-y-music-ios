@@ -212,8 +212,8 @@ checkCase('播完事件不拦占位轨（静音轨走完就 playNext）', {
 
 checkCase('启动恢复无条件装载引擎轨道（开关关闭也动引擎）', {
   playerCore: tamper(REAL.playerCore,
-    "if (settingState.setting['player.startupAutoPlay'] === true) {\n    void initTrackInfo(musicInfo, playerState.musicInfo)\n  } else {\n    guardLog('启动恢复：开关关闭，不装载引擎轨道（保持暂停态）')\n  }",
-    'void initTrackInfo(musicInfo, playerState.musicInfo)'),
+    "if (settingState.setting['player.startupAutoPlay'] === true) {\n    void initTrackInfo(musicInfo, playerState.musicInfo)\n  } else {",
+    'void initTrackInfo(musicInfo, playerState.musicInfo)\n  if (false) {'),
 }, '无条件装载引擎轨道')
 
 const missed = cases.filter(([, ok]) => !ok)

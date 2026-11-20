@@ -99,6 +99,7 @@ export const storageDataPrefix = {
   playlistIndexCache: '@playlist_index_cache__',
   wyUidCache: '@wy_uid_cache__',
   similarSongsCache: '@similar_songs_cache',
+  discoverySquareCache: '@discovery_square_cache',
   localAnnouncementId: '@local_announcement_id',
   oneDriveCleanup: '@one_drive_cleanup',
 } as const

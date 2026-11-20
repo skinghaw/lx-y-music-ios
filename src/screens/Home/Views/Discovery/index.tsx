@@ -14,7 +14,7 @@ import boardState, { type BoardItem } from '@/store/leaderboard/state'
 import { getList } from '@/core/songlist'
 import { getBoardsList } from '@/core/leaderboard'
 import { shouldRefreshByTtl } from '@/core/refreshThrottle'
-import { saveLeaderboardSettingSync } from '@/utils/data'
+import { saveLeaderboardSettingSync, getDiscoverySquareCache, saveDiscoverySquareCache } from '@/utils/data'
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
 import PlatformChips from '@/components/home/PlatformChips'
@@ -188,17 +188,33 @@ export default memo(() => {
 
   const loadPlaylists = useCallback(async(source: Source) => {
     const currentLoadId = ++loadIdRef.current
-    setLoading(true)
+    // 磁盘缓存：冷启动先读上次缓存立即渲染，避免「每次进来都 loading 卡一下」（用户 2026-11-20）。
+    const cache = await getDiscoverySquareCache().catch(() => null)
+    const cached = cache?.bySource?.[source]
+    if (cached?.length && currentLoadId === loadIdRef.current) {
+      setPlaylists(cached as ListInfoItem[])
+      setLoading(false)
+    } else {
+      setLoading(true)
+    }
     try {
-      // 不落盘缓存；刷新时机 = 冷启动后首次进入/切换必刷，之后满 1 小时才再刷（core/refreshThrottle）
+      // 刷新时机：冷启动后首次进入/切换必刷，之后满 1 小时才再刷（core/refreshThrottle）。
+      // 已有磁盘缓存时用「先渲染缓存、后台静默刷新」；缓存命中后失败不再 toast 打扰。
       const isRefresh = shouldRefreshByTtl(`square|discovery|${source}`)
       const result = await getList(source, '', getSortId(source), 1, isRefresh)
       if (currentLoadId !== loadIdRef.current) return
       setPlaylists(result.list.map((item) => ({ ...item, source })))
+      // 后台把这一批写回磁盘缓存，下次冷启动直接可用
+      void saveDiscoverySquareCache({
+        bySource: { ...(cache?.bySource ?? {}), [source]: result.list },
+        updatedAt: Date.now(),
+      }).catch(() => {})
     } catch (error: any) {
       if (currentLoadId !== loadIdRef.current) return
-      setPlaylists([])
-      toast(String(error?.message || t('load_failed')))
+      if (!cached?.length) {
+        setPlaylists([])
+        toast(String(error?.message || t('load_failed')))
+      }
     } finally {
       if (currentLoadId === loadIdRef.current) setLoading(false)
     }

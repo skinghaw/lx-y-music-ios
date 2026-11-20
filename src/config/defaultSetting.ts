@@ -21,6 +21,9 @@ const defaultSetting: LX.AppSetting = {
   'common.isAgreePact': false,
   'common.autoHidePlayBar': true,
   'common.drawerLayoutPosition': 'left',
+  // 启动时默认进入的页面（2026-11-20 用户要求：退出前停在哪个 Tab 不必记住，改为可自定义）。
+  // 可选：nav_discovery 推荐 / nav_songlist 歌单 / nav_search 搜索 / nav_love 我的 / nav_setting 设置。
+  'common.startupPage': 'nav_discovery',
   // 「启用竖屏首页横向滚动」设置已移除：首页固定，仅通过底部 tab / 侧边栏切换页面。
   // 该键不再被读取；旧安装里残留的 true 值为死数据，无任何代码引用。
   'common.allowProgressBarSeek': true,

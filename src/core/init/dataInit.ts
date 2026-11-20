@@ -3,7 +3,8 @@
 import { init as musicSdkInit } from '@/utils/musicSdk'
 import { getUserLists, setUserList } from '@/core/list'
 import { setNavActiveId, forceSyncNavActiveId } from '../common'
-import { getViewPrevState, cleanOneDriveDirtyData } from '@/utils/data'
+import { cleanOneDriveDirtyData } from '@/utils/data'
+import { type NAV_ID_Type } from '@/config/constant'
 import { bootLog } from '@/utils/bootLog'
 import { getDislikeInfo, setDislikeInfo } from '@/core/dislikeList'
 import { unlink } from '@/utils/fs'
@@ -27,21 +28,23 @@ const withInitTimeout = async <T,>(promise: Promise<T>, label: string, fallback:
   withTimeout(promise, label, fallback)
 
 export default async(appSetting: LX.AppSetting) => {
-  // —— 恢复上次的 Tab 必须在**任何重活之前**完成（2026-11-20）——
+  // —— 确定启动页面必须在**任何重活之前**完成（2026-11-20）——
   //
-  // 旧实现把这段放在 dataInit 末尾，前面串行 await 了 getUserLists / getDownloadTasks /
-  // getDislikeInfo 等读盘重活，还要等 wy/tx/kg 的 liked songs 拉取（虽然部分是异步）。
-  // 于是启动后 Home 先以默认页（推荐页）挂载，用户已经能点底栏；等 dataInit 跑完，
-  // `setNavActiveId(恢复的 id)` + `forceSyncNavActiveId()` 才姗姗来迟，把页面**强制
-  // 切回上次退出的 Tab**。用户在这期间点的「歌单 / 每日推荐」会被这个延迟的
-  // forceSync 覆盖 —— 表现为「点歌单空白、过一秒退回设置界面」（上次退出在设置页）。
-  // 提前到最前面：恢复动作在用户可交互前就绪，读歌单/下载任务照旧在后台慢慢跑，
-  // 互不抢占。
-  const prevState = await getViewPrevState()
-  setNavActiveId(prevState.id)
-  // 退出恢复：只改 navActiveId 不够——Home 可能早于本步骤挂载（首帧 initialPage 落在
-  // 默认的推荐页），且 setNavActiveId 在同一值时会短路不发事件。这里强制重播一次，
-  // 让 PagerView 校正到恢复出来的 Tab（否则表现为「退出再进只显示推荐主界面」）。
+  // 旧实现把「恢复上次退出 Tab」放在 dataInit 末尾，前面串行 await 了 getUserLists /
+  // getDownloadTasks / getDislikeInfo 等读盘重活。于是启动后 Home 先以默认页挂载、
+  // 用户已经能点底栏；等 dataInit 跑完，`setNavActiveId(恢复的 id)` + `forceSyncNavActiveId()`
+  // 才姗姗来迟，把页面**强制切回上次退出的 Tab**（用户 2026-11-20 反馈「点歌单空白、
+  // 过一秒退回设置界面」）。提前到最前面：恢复动作在用户可交互前就绪，读盘重活照旧
+  // 后台跑、互不抢占。
+  //
+  // 2026-11-20 用户进一步要求：**不再记住退出前的 Tab**，改为「设置 → 基本设置 → 启动页面」
+  // 可自定义（推荐 / 歌单 / 搜索 / 我的 / 设置），默认推荐页。这里直接读 `common.startupPage`，
+  // 不再依赖 `getViewPrevState()`（那个是「记住上次停在哪个 Tab」的旧语义）。
+  const startupPage = (appSetting['common.startupPage'] as NAV_ID_Type | undefined) ?? 'nav_discovery'
+  setNavActiveId(startupPage)
+  // 只改 navActiveId 不够——Home 可能早于本步骤挂载（首帧 initialPage 落在默认的推荐页），
+  // 且 setNavActiveId 在同一值时会短路不发事件。这里强制重播一次，让 PagerView 校正到
+  // 目标 Tab（否则表现为「退出再进只显示推荐主界面」）。
   forceSyncNavActiveId()
 
   void musicSdkInit()
