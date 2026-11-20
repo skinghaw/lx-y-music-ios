@@ -27,6 +27,23 @@ const withInitTimeout = async <T,>(promise: Promise<T>, label: string, fallback:
   withTimeout(promise, label, fallback)
 
 export default async(appSetting: LX.AppSetting) => {
+  // —— 恢复上次的 Tab 必须在**任何重活之前**完成（2026-11-20）——
+  //
+  // 旧实现把这段放在 dataInit 末尾，前面串行 await 了 getUserLists / getDownloadTasks /
+  // getDislikeInfo 等读盘重活，还要等 wy/tx/kg 的 liked songs 拉取（虽然部分是异步）。
+  // 于是启动后 Home 先以默认页（推荐页）挂载，用户已经能点底栏；等 dataInit 跑完，
+  // `setNavActiveId(恢复的 id)` + `forceSyncNavActiveId()` 才姗姗来迟，把页面**强制
+  // 切回上次退出的 Tab**。用户在这期间点的「歌单 / 每日推荐」会被这个延迟的
+  // forceSync 覆盖 —— 表现为「点歌单空白、过一秒退回设置界面」（上次退出在设置页）。
+  // 提前到最前面：恢复动作在用户可交互前就绪，读歌单/下载任务照旧在后台慢慢跑，
+  // 互不抢占。
+  const prevState = await getViewPrevState()
+  setNavActiveId(prevState.id)
+  // 退出恢复：只改 navActiveId 不够——Home 可能早于本步骤挂载（首帧 initialPage 落在
+  // 默认的推荐页），且 setNavActiveId 在同一值时会短路不发事件。这里强制重播一次，
+  // 让 PagerView 校正到恢复出来的 Tab（否则表现为「退出再进只显示推荐主界面」）。
+  forceSyncNavActiveId()
+
   void musicSdkInit()
   bootLog('User list init...')
   const userLists = await withInitTimeout(getUserLists(), 'User list', [])
@@ -155,10 +172,6 @@ export default async(appSetting: LX.AppSetting) => {
     })
   }
 
-  setNavActiveId((await getViewPrevState()).id)
-  // 退出恢复：只改 navActiveId 不够——Home 可能早于本步骤挂载（首帧 initialPage 落在
-  // 默认的推荐页），且 setNavActiveId 在同一值时会短路不发事件。这里强制重播一次，
-  // 让 PagerView 校正到恢复出来的 Tab（否则表现为「退出再进只显示推荐主界面」）。
-  forceSyncNavActiveId()
+  // 恢复 Tab 已提前到函数开头（见上），这里不再重复 setNavActiveId / forceSync。
   void unlink(TEMP_FILE_PATH)
 }

@@ -877,8 +877,18 @@ export const handleGetOnlineMusicUrl = async({
 
     return reqPromise
       .then((result: { url: string, type: LX.Quality }) => {
-        if (!result.url || result.url.length < 10) {
-          userApiLog.warn('[在线播放]   警告: 播放地址可能无效')
+        // 空 / 明显无效的播放地址**不能**当成功返回给上层。
+        //
+        // 用户 2026-11-20 反馈：QQ 歌单冷启动时连续几首「缓冲中 → 播放完毕 → 切下一首」，
+        // 而 kg 正常、稍后再播同一批歌又成功了。根因就是这里：音源脚本在冷启动早期
+        // 返回了空/无效 url（token 还没就绪），旧逻辑只 warn 一句就把空 url 一路传下去
+        // → 引擎用 2 秒静音占位轨兜底 → 占位轨（或 AVPlayer 加载失败）很快 ended →
+        // controller 当成「这首歌播完了」接下一首。下一首还是 QQ 歌、同样空 url，
+        // 于是连着跳。把空 url 当「这一档失败」继续降音质，降完还空就抛错走换平台/
+        // 失败链 —— 既不误切歌，又能借失败链的换源/换平台把这首歌救回来。
+        if (!result?.url || result.url.length < 10) {
+          userApiLog.warn(`[在线播放]   音质 ${currentQuality} 返回空/无效地址，按失败处理`)
+          throw new Error(`empty url for ${currentQuality}`)
         }
         return result
       })

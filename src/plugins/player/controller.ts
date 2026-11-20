@@ -915,6 +915,28 @@ export const initUnifiedPlayerController = () => {
             guardLog(`忽略占位轨道的播完事件（${endedTrackId || '无轨道'}），不接下一首`)
             break
           }
+          // —— 过早结束守卫（2026-11-20）——
+          // 无效 URL / 加载失败时，AVPlayer 可能短暂 loading→playing 一下就直接
+          // `PlaybackQueueEnded`，而不是发 `error`。此时这首歌根本没真正播到结尾，
+          // 却被当成「正常播完」接下一首 —— 而下一首往往是同平台、同样拿不到链，
+          // 于是连续「缓冲中 → 播放完毕 → 切下一首」（用户实测：QQ 歌单冷启动整批中招，
+          // kg 正常、稍后再播同一批歌就成功）。真正的『播完』必须满足：内部进度已经
+          // 推进过歌曲的大半；进度连一半都没到就 ended 的，按「加载失败」走失败链
+          // （换源 / 换平台 / 重试），而不是直接跳下一首。
+          const maxTime = playerState.progress.maxPlayTime
+          const nowTime = playerState.progress.nowPlayTime
+          // 只有「总时长可信（>6s）且进度连一半都没播到」才判定为过早结束。
+          // 总时长未知 / 极短文件（≤6s）不做判断，维持原「播完即切」，
+          // 避免正常播完（进度 ≈ 时长）被比例误伤。
+          if (maxTime > 6 && nowTime >= 0 && nowTime < maxTime * 0.5) {
+            guardLog(`过早结束（${nowTime.toFixed(1)}/${maxTime.toFixed(1)}），按加载失败处理 → 失败链`)
+            stopPreload()
+            stopAwaitingSound()
+            clearSettleTimeout()
+            clearDelayNextTimeout()
+            advanceFailover('ended-premature')
+            break
+          }
         }
         stopPreload()
         global.lx.playerTrackId = ''
