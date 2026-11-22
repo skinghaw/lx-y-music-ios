@@ -532,6 +532,9 @@ export const resumeTask = async(taskId: string) => {
   })
   taskQueue.push(task)
   processQueue()
+  // 恢复暂停的任务不经过 addTask，而它的 createdAt 是旧的（可能几天前），
+  // 会被浮层的「新任务时间窗」过滤掉，这里显式把 id 交给浮层。
+  showDownloadProgress(task.id)
 }
 
 export const addTask = (

@@ -32,7 +32,6 @@ import { useI18n } from '@/lang'
 
 import DownloadTask = LX.Download.DownloadTask
 
-const ACTIVE_STATUS: Array<DownloadTask['status']> = ['waiting', 'downloading']
 const FINISHED_STATUS: Array<DownloadTask['status']> = ['completed', 'error', 'paused']
 
 interface Snapshot {
@@ -46,13 +45,22 @@ interface Snapshot {
 
 const EMPTY: Snapshot = { total: 0, finished: 0, percent: 0, speed: '', isAllDone: false }
 
+interface Props {
+  componentId: string
+  /**
+   * 由 `core/downloadProgress.ts` 决定要统计哪些任务（含时间窗过滤与「恢复暂停任务」的
+   * 显式纳入）。浮层不再自己扫 `downloadState.tasks` —— 两边各扫一次必然口径不一致。
+   */
+  initialTaskIds?: string[]
+}
+
 // 完成态用 iOS 系统绿。
 // 注意：主题里**没有** `c-success` 这个 key（DownloadBall 里 `theme['c-success']`
 // 靠 Record 强转骗过了 TS，运行时拿到 undefined，所以它的「完成变绿」其实一直无效）。
 // 这里不重复那个坑，直接用固定值。
 const SUCCESS_COLOR = '#34C759'
 
-export default ({ componentId: _componentId }: { componentId: string }) => {
+export default ({ componentId: _componentId, initialTaskIds }: Props) => {
   const theme = themeState.theme
   const t = useI18n()
   const safeAreaTop = useSafeAreaTop()
@@ -61,10 +69,8 @@ export default ({ componentId: _componentId }: { componentId: string }) => {
   const [snapshot, setSnapshot] = useState<Snapshot>(EMPTY)
 
   useEffect(() => {
-    // 挂载瞬间可能已经有任务在跑（浮层在 addTask 之后才创建），先收进来
-    for (const task of downloadState.tasks) {
-      if (ACTIVE_STATUS.includes(task.status)) trackedRef.current.add(task.id)
-    }
+    // 初始清单来自模块（它已经做过僵尸任务过滤）。这里只是接管并按事件增量维护。
+    for (const id of initialTaskIds ?? []) trackedRef.current.add(id)
 
     const recompute = () => {
       const tracked = trackedRef.current
@@ -130,6 +136,9 @@ export default ({ componentId: _componentId }: { componentId: string }) => {
       global.app_event.off('download_status_update', recompute)
       global.app_event.off('download_list_changed', handleListChanged)
     }
+  // initialTaskIds 是 overlay 创建时一次性传入的，之后由 download_task_add 增量补充，
+  // 不需要也不应该重新订阅（重跑 effect 会把已完成的跟踪集合清掉）。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const fillColor = snapshot.isAllDone ? SUCCESS_COLOR : theme['c-primary']

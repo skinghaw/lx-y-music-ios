@@ -37,7 +37,29 @@ let isShowing = false
 let hideTimer: ReturnType<typeof setTimeout> | null = null
 let isSubscribed = false
 
-const hasActiveTask = () => downloadState.tasks.some(task => ACTIVE_STATUS.includes(task.status))
+/**
+ * 只跟踪「本次会话新开始」的任务。
+ *
+ * 磁盘里可能残留上次崩溃/被杀时 status 仍为 `downloading` 的僵尸任务 —— 它永远不会
+ * 变成 completed，如果拿全量 tasks 判断「还有没有活跃任务」，浮层就永远关不掉。
+ * 用 `createdAt` 做时间窗过滤，只把最近 10 秒内创建的活跃任务纳入统计。
+ */
+const NEW_TASK_WINDOW_MS = 10_000
+const trackedIds = new Set<string>()
+
+const syncTrackedFromState = () => {
+  const now = Date.now()
+  for (const task of downloadState.tasks) {
+    if (!ACTIVE_STATUS.includes(task.status)) continue
+    if (typeof task.createdAt === 'number' && now - task.createdAt > NEW_TASK_WINDOW_MS) continue
+    trackedIds.add(task.id)
+  }
+}
+
+const hasTrackedActive = () => {
+  if (trackedIds.size === 0) return false
+  return downloadState.tasks.some(task => trackedIds.has(task.id) && ACTIVE_STATUS.includes(task.status))
+}
 
 const cancelPendingHide = () => {
   if (hideTimer) {
@@ -54,6 +76,9 @@ const resetShowing = () => {
 export const dismissDownloadProgress = () => {
   cancelPendingHide()
   const id = overlayId
+  // 关闭即结束本次追踪：否则下次开浮层时旧的 id 还在集合里，
+  // 若那些任务已被删除，「是否还有活跃任务」的判断会一直为真。
+  trackedIds.clear()
   if (!id) {
     resetShowing()
     return
@@ -73,14 +98,14 @@ export const hideDownloadProgress = (delay = HIDE_DELAY_MS) => {
   }
   hideTimer = setTimeout(() => {
     hideTimer = null
-    if (hasActiveTask()) return // 期间又有新任务进来，保持显示
+    if (hasTrackedActive()) return // 期间又有新任务进来，保持显示
     dismissDownloadProgress()
   }, delay)
 }
 
 const handleTaskStateChange = () => {
   if (!isShowing) return
-  if (hasActiveTask()) {
+  if (hasTrackedActive()) {
     // 新任务加入 / 任务恢复：撤销即将关闭的定时器
     cancelPendingHide()
     return
@@ -91,6 +116,11 @@ const handleTaskStateChange = () => {
 const subscribeIfNeeded = () => {
   if (isSubscribed) return
   isSubscribed = true
+  global.app_event.on('download_task_add', (task: LX.Download.DownloadTask) => {
+    // 新任务一律纳入统计（不受 createdAt 时间窗限制：它一定是刚创建的）
+    trackedIds.add(task.id)
+    if (isShowing) cancelPendingHide()
+  })
   global.app_event.on('download_status_update', handleTaskStateChange)
   global.app_event.on('download_list_changed', handleTaskStateChange)
 }
@@ -99,15 +129,23 @@ const subscribeIfNeeded = () => {
  * 确保进度浮层可见。已显示时只撤销待执行的关闭定时器。
  * 调用方：`core/download.ts` 的 `addTask()`。
  */
-export const showDownloadProgress = () => {
+export const showDownloadProgress = (forceTaskId?: string) => {
   cancelPendingHide()
   subscribeIfNeeded()
+  // 每次进入都同步一次：调用方（addTask）是「先写入 store 再调本函数」，
+  // 所以此刻新任务已经在 tasks 里，必须收进 trackedIds，否则会在下面误判「没有活跃任务」。
+  syncTrackedFromState()
+  // 恢复暂停任务时 createdAt 是旧的，会被上面的时间窗过滤掉，这里显式纳入
+  if (forceTaskId) trackedIds.add(forceTaskId)
   if (isShowing) return
   isShowing = true
 
   void Navigation.showOverlay({
     component: {
       name: DOWNLOAD_PROGRESS_SCREEN,
+      // 把「要统计哪些任务」的决定权留在模块侧：浮层只按这份清单渲染，
+      // 避免两边各自扫 tasks 导致口径不一致（僵尸任务、恢复的旧任务等）。
+      passProps: { initialTaskIds: Array.from(trackedIds) },
       options: {
         layout: {
           // 必须透明：overlay 是全屏容器，不透明会盖住整个 App
@@ -122,7 +160,7 @@ export const showDownloadProgress = () => {
   }).then((componentId: string) => {
     overlayId = componentId
     // 极端时序：浮层创建期间任务已经全部结束 —— 立即安排关闭，否则会一直挂在屏幕上
-    if (!hasActiveTask()) hideDownloadProgress(600)
+    if (!hasTrackedActive()) hideDownloadProgress(600)
   }).catch(() => {
     resetShowing()
   })
