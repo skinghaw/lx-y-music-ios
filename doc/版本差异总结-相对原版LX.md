@@ -1,34 +1,33 @@
 # 本版本相对原版 LX 的差异总结
 
-> 生成：2026-11-21　最后更新：2026-11-22（补下载反馈与音质选择）
+> 生成：2026-11-21
 > 仓库：`skinghaw/lx-y-music-ios`（fork 自 `1970905901/LX-Y-Music-IOS`）
-> 分支：`ios-new`
+> 分支：`ios-new`　最新提交：`0fa6e691`
 > 对比基线：`upstream/ios-adaptation` = `9079a8e4`（2026-11-05「全仓审计修复」）
-> 数据来源：`git diff --shortstat 9079a8e4..ios-new`、`git diff --name-only`、`doc/changelog/` 全部 25 篇、`doc/LX-Y-维护手册.md`
+> 数据来源：`git diff --shortstat 9079a8e4..ios-new`、`git diff --name-only`、`doc/changelog/` 全部 24 篇、`doc/LX-Y-维护手册.md`
 
 ---
 
 ## 一、总量
 
 ```
-68 commits · 240 files changed · +22,688 / -1,491
+66 commits · 225 files changed · +20,845 / -1,482
 ```
 
 改动集中在四处（按文件数）：
 
 | 目录 | 改动文件数 | 说明 |
-|---|---:|---|
-| `src/screens/` | 75 | UI 层：设置页新增 6 个面板、播放页、歌单页、报告页 |
-| `src/core/` | 44 | 业务核心：播放、缓存、统计、同步、初始化、下载浮层 |
+|---|---|---|
+| `src/screens/` | 71 | UI 层：设置页新增 5 个面板、播放页、歌单页、报告页 |
+| `src/core/` | 41 | 业务核心：播放、缓存、统计、同步、初始化 |
 | `src/utils/` | 22 | 数据层、音源 SDK、原生模块封装 |
 | `ios/LxMusicMobile/` + `ios/LxMusicWidget/` | 19 | 原生：CarPlay、Widget、截长图 |
-| `scripts/` | 12 | 新增契约测试（sim-*） |
 | `src/components/` | 10 | 通用组件（返回按钮、分段 Tab） |
-| `src/navigation/` | 4 | 两个新 overlay（下载进度 / 下载音质） |
+| `scripts/` | 11 | 新增契约测试（sim-*） |
 | `src/plugins/` | 4 | 播放器插件：失败链、原生 FLAC |
-| 其他（store/config/event/types/lang） | 12 | 设置键、事件、入口、词条 |
+| 其他（store/config/event/types/app） | 11 | 设置键、事件、入口 |
 
-新增文件里有三类值得单独说：**原生三件套**（CarPlay / Widget / 截长图）、**12 个契约测试**、**6 个新业务模块**（`playStrategy`、`cachePolicy`、`platformMatchWriteBack`、`playStats`、`kMusicBackup`、`bplist`）。
+新增文件里有三类值得单独说：**原生三件套**（CarPlay / Widget / 截长图）、**11 个契约测试**、**6 个新业务模块**（`playStrategy`、`cachePolicy`、`platformMatchWriteBack`、`playStats`、`kMusicBackup`、`bplist`）。
 
 ---
 
@@ -124,30 +123,9 @@
 | 取链超时过长（8~10s） | `playUrlTimeout` 20→12、`failoverStepTimeout` 8→5、跨平台搜索 12→8 |
 | CarPlay 快照空转导致点击延迟 | CarPlay 初始化延迟到首帧后，快照节流 |
 
-### 2.12 下载反馈与下载音质选择（2026-11-22）
+### 2.12 工程能力
 
-原版：点下载只有一条 2 秒 toast（「已加入下载」），进度靠 `components/DownloadBall`
-（Home 内右下角圆环）——**而播放页/歌单页是原生 push 页，会把 Home 整个盖住**，
-用户在这些页面点下载时圆环根本不在窗口上，感知上就是「提示几乎没有，只有完成时一个小勾」。
-
-本版本：
-
-| 改动 | 实现 |
-|---|---|
-| 全局下载进度浮层 | 新增 `navigation/components/DownloadProgress.tsx` + `core/downloadProgress.ts`，用 **RNN overlay** 呈现，任何页面可见：屏幕顶端 3pt 通栏进度条 + 右上角胶囊（图标 / 「正在下载 1/3」/ 百分比 / 速度），完成变绿显示「下载完成」后延迟收起 |
-| 进度聚合规则 | 只统计「本次浮层生命周期内见过的任务」（下载列表是全量历史，不过滤会让进度一开始就是 87%）；全部结束时收敛到 100%（失败任务 percent 停在 30%~40%，不收敛会出现「勾已完成、条只走一半」）；越界 percent 做 clamp |
-| 下载音质可选 | 新增设置项 `download.askQuality`（默认开）+ 弹窗 `navigation/components/DownloadQualityModal.tsx` + `core/downloadQuality.ts`；点单曲下载先弹音质选择，选完才入队 |
-| 批量下载不弹窗 | `batchDownload` 不经过 `downloadMusic`，几十首不会被弹几十次，固定用 `download.quality` |
-| 入口统一 | 封面长按「下载歌曲」原本固定用 `player.playQuality`，现改走 `downloadMusic`，所有下载入口行为一致 |
-| 旧悬浮球下线 | `Home` 不再挂 `DownloadBall`（与新浮层重复），文件保留以便回滚 |
-
-顺带修复一个隐藏缺陷：主题里**没有** `c-success` 这个 key，`DownloadBall` 通过
-`Record<string,string>` 强转骗过了 TS，运行时拿到 `undefined` —— 它的「完成变绿」其实一直无效。
-新浮层改用固定色 `#34C759`，不再依赖不存在的主题键。
-
-### 2.13 工程能力
-
-- **12 个契约测试**（`scripts/sim-*.js`，共 83 个用例）：失败链、地址缓存、离线播放、跨源匹配、统计同步、WebDAV 流量、启动自动播放、不可播持久化、下载反馈与音质选择等。原版无测试。
+- **11 个契约测试**（`scripts/sim-*.js`，共 82 个用例）：失败链、地址缓存、离线播放、跨源匹配、统计同步、WebDAV 流量、启动自动播放、不可播持久化等。原版无测试。
 - `dependencies-patch.js` 在 postinstall 里给 RN 依赖打本地补丁。
 - 壳子仓库 `skinghaw/lx-y-build` 出未签名 IPA（public 免额度 → 跑完改回 private）。
 
@@ -171,11 +149,6 @@ src/core/player/timeoutExit.ts          卡死超时退出
 src/core/init/carPlay.ts                CarPlay 桥
 src/core/init/widget.ts                 Widget 桥
 src/plugins/player/nativeFlac.ts        原生 FLAC 解码
-src/core/downloadProgress.ts            全局下载进度浮层生命周期（RNN overlay）
-src/core/downloadQuality.ts             下载音质弹窗入口
-src/navigation/components/DownloadProgress.tsx    顶部进度条 + 胶囊
-src/navigation/components/DownloadQualityModal.tsx 下载音质选择弹窗
-src/screens/.../Download/IsAskQuality.tsx  「下载时选择音质」开关
 src/utils/kMusicBackup.ts               KMusic 备份
 src/utils/bplist.ts                     bplist 解析
 src/utils/nativeModules/                13 个原生模块 TS 封装
@@ -198,7 +171,6 @@ src/components/common/SegmentedTabs.tsx
 | `player.toggleSourceOrder` / `toggleSourceDisabled` | — | 参与换源的音源 |
 | `player.platformPriority` / `platformDisabled` | — | 换平台优先级 |
 | `common.startupPage` | `'nav_discovery'` | 启动页 |
-| `download.askQuality` | `true` | 点单曲下载时先弹音质选择（批量下载不弹） |
 
 > 数组型设置**必须**加进 `src/config/setting.ts` 的 `DEEP_KEYS`，否则老用户升级后为 `undefined`（踩坑 #5、#70）。
 
@@ -229,4 +201,4 @@ src/components/common/SegmentedTabs.tsx
 
 ## 五、一句话概括
 
-> 原版是一个「能搜能播」的 RN 音乐客户端；本版本把它补成了一台「播放可靠、失败可恢复、状态可持久、跨设备可同步、能上车机能上桌面」的播放器，并为此加了 12 个契约测试（83 个用例）把行为钉住。
+> 原版是一个「能搜能播」的 RN 音乐客户端；本版本把它补成了一台「播放可靠、失败可恢复、状态可持久、跨设备可同步、能上车机能上桌面」的播放器，并为此加了 11 个契约测试把行为钉住。
