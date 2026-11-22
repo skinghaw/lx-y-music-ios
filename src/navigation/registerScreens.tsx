@@ -13,6 +13,7 @@ import {
   // Setting,
 } from '@/screens'
 import { Provider } from '@/store/Provider'
+import DownloadManager from '@/screens/DownloadManager'
 import {
   HOME_SCREEN,
   PLAY_DETAIL_SCREEN,
@@ -26,13 +27,16 @@ import {
   SETTING_DETAIL_SCREEN,
   ANNOUNCEMENT_MODAL,
   TOAST_SCREEN,
+  DOWNLOAD_PROGRESS_SCREEN,
+  DOWNLOAD_QUALITY_MODAL,
   // SETTING_SCREEN,
 } from './screenNames'
 import PactModal from './components/PactModal'
 import SyncModeModal from './components/SyncModeModal'
 import AnnouncementModal from './components/AnnouncementModal'
-import DownloadManager from '@/screens/DownloadManager'
 import ToastOverlay from './components/Toast'
+import DownloadProgressOverlay from './components/DownloadProgress'
+import DownloadQualityModal from './components/DownloadQualityModal'
 function WrappedComponent(Component: any) {
   return function inject(props: Record<string, any>) {
     return (
@@ -56,6 +60,8 @@ const AnnouncementModalProvider = WrappedComponent(AnnouncementModal)
 const DownloadManagerProvider = WrappedComponent(DownloadManager)
 const SettingDetailProvider = WrappedComponent(SettingDetail)
 const ToastOverlayProvider = WrappedComponent(ToastOverlay)
+const DownloadProgressOverlayProvider = WrappedComponent(DownloadProgressOverlay)
+const DownloadQualityModalProvider = WrappedComponent(DownloadQualityModal)
 
 export default () => {
   Navigation.registerComponent(HOME_SCREEN, () => HomeProvider)
@@ -72,6 +78,10 @@ export default () => {
   Navigation.registerComponent(ANNOUNCEMENT_MODAL, () => AnnouncementModalProvider)
   // 非阻塞 Toast 浮层：用于替代 iOS 上的 Alert.alert，避免连续 toast 弹原生 Alert 堆叠导致整页卡死
   Navigation.registerComponent(TOAST_SCREEN, () => ToastOverlayProvider)
+  // 下载进度浮层：任何 push 页面都可见（Home 内的 DownloadBall 会被覆盖）
+  Navigation.registerComponent(DOWNLOAD_PROGRESS_SCREEN, () => DownloadProgressOverlayProvider)
+  // 下载音质选择弹窗（单曲下载，受 download.askQuality 控制）
+  Navigation.registerComponent(DOWNLOAD_QUALITY_MODAL, () => DownloadQualityModalProvider)
   // Navigation.registerComponent(SETTING_SCREEN, () => WrappedComponent(Setting))
 
   console.info('All screens have been registered...')

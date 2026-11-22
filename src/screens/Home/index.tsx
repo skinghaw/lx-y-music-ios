@@ -15,7 +15,7 @@ import commonState from '@/store/common/state'
 import { useBackHandler } from '@/utils/hooks/useBackHandler.ts'
 
 import { setSearchText as setSearchState } from '@/core/search/search'
-import DownloadBall from '@/components/DownloadBall'
+// 下载进度已改由全局 overlay 呈现（navigation/components/DownloadProgress）
 interface Props {
   componentId: string
 }
@@ -79,7 +79,15 @@ export default ({ componentId }: Props) => {
           Home 被 push 的原生页面覆盖后视图树脱离窗口，挂在 Home 里的弹窗永远无法呈现，
           表现为设置详情页里的登录按钮点了没反应。 */}
       {/* <YouTubeLoginManager /> */}
-      <DownloadBall />
+      {/*
+        下载进度反馈已迁到全局浮层（RNN overlay，见 navigation/components/DownloadProgress）。
+        原因：DownloadBall 挂在 Home 里，而播放页/歌单页都是原生 push 页，会把 Home 盖住，
+        用户在那些页面点下载时本组件根本不在窗口上 —— 这正是「下载提示几乎没有」的根因。
+        新浮层在任何页面都可见，且信息更全（进度条 + 数量 + 百分比 + 速度），
+        两者同时存在会重复显示，所以这里只保留新的。
+        回滚方式：恢复 <DownloadBall /> 并移除 DOWNLOAD_PROGRESS 的注册。
+      */}
+      {/* <DownloadBall /> */}
     </>
   )
 }

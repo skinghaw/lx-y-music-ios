@@ -3,13 +3,12 @@ import { TouchableWithoutFeedback, View, type StyleProp, type ViewStyle } from '
 
 import Menu, { type MenuType, type Menus } from '@/components/common/Menu'
 import { toast } from '@/utils/tools'
-import { downloadMusicWithQuality } from '@/core/download'
+import { downloadMusic } from '@/core/download'
 import RNFetchBlob from '@/utils/rnFetchBlob'
 import { getPicUrl } from '@/core/music/online'
 import { getFileExtensionFromUrl } from '@/screens/Home/Views/Mylist/MusicList/download/utils'
 import { saveImageToPhotosLibrary } from '@/utils/nativeModules/utils'
 import { defaultHeaders } from '@/components/common/Image'
-import settingState from '@/store/setting/state'
 
 /**
  * 封面长按菜单（下载歌曲 / 下载封面）——竖屏与横屏播放详情页共用。
@@ -55,8 +54,9 @@ export default memo(({ musicInfo, coverUrl, style, children }: Props) => {
     if (!musicInfo) return
     switch (action) {
       case 'download_song': {
-        // 立即提示「已加入下载 + 音质」，不再让点击看起来毫无反馈
-        downloadMusicWithQuality(musicInfo as LX.Music.MusicInfo, settingState.setting['player.playQuality'])
+        // 统一走 downloadMusic：由设置项 download.askQuality 决定是否先弹音质选择，
+        // 不再固定用播放音质 —— 否则同一个「下载」在不同入口行为不一致。
+        downloadMusic(musicInfo as LX.Music.MusicInfo)
         break
       }
       case 'download_pic': {

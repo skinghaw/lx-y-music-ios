@@ -11,9 +11,11 @@ import downloadState from '@/store/download/state'
 import downloadActions from '@/store/download/action'
 import { filterFileName, sizeFormate } from '@/utils'
 import { getPicUrl } from '@/core/music/online'
-import DownloadTask = LX.Download.DownloadTask
 import wySdk from '@/utils/musicSdk/wy'
 import bilibiliSdk from '@/utils/musicSdk/bilibili'
+import { showDownloadProgress } from '@/core/downloadProgress'
+import { showDownloadQualityModal } from '@/core/downloadQuality'
+import DownloadTask = LX.Download.DownloadTask
 
 const taskQueue: DownloadTask[] = []
 let isProcessing = false
@@ -576,6 +578,9 @@ export const addTask = (
   downloadActions.addTask(task)
   taskQueue.push(task)
   processQueue()
+  // 顶部全局进度浮层（RNN overlay）：播放页 / 歌单页等 push 页面里也能看到。
+  // 这里不判断 silent —— 批量下载同样需要进度反馈，只是不弹音质选择。
+  showDownloadProgress()
   // 统一在这里给反馈：任何入口（播放页按钮 / 封面长按 / 歌曲菜单 / 批量）点了都有提示。
   // 延迟 350ms 是为了等 RN Modal（iOS 独立原生窗口、层级高于 RNN Toast overlay）退场，
   // 否则播放页里的提示会被菜单盖住，看起来「点了没反应」。
@@ -660,12 +665,22 @@ export const downloadMusicWithQuality = (musicInfo: LX.Music.MusicInfo, quality:
 }
 
 /**
- * 直接按下载设置中的音质下载单曲，并提示所添加的音质（不再弹确认框）
+ * 单曲下载入口：按设置决定「先弹音质选择」还是「直接按下载设置里的音质下载」。
+ *
+ * - `download.askQuality` 开（默认）：弹音质选择浮层，用户选完才入队；
+ *   这让「点了下载但没注意音质」不再发生 —— 之前只有一条 2 秒 toast。
+ * - 关：沿用 `download.quality`，行为与旧版一致。
+ *
+ * 批量下载不经过这里（`batchDownload` 直接 addTask），避免几十首歌弹几十次。
  */
 export const downloadMusic = (musicInfo: LX.Music.MusicInfo) => {
   // 之前这里是静默 return：下载开关关掉时点下载既没下载也没提示（用户反馈「点了没反应」）
   if (!settingState.setting['download.enable']) {
     toast('下载功能未开启（设置 → 下载设置里打开）', 'short')
+    return
+  }
+  if (settingState.setting['download.askQuality']) {
+    showDownloadQualityModal(musicInfo)
     return
   }
   downloadMusicWithQuality(musicInfo, settingState.setting['download.quality'] as LX.Quality)

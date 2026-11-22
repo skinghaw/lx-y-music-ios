@@ -13,3 +13,8 @@ export const SETTING_DETAIL_SCREEN = 'lxm.SettingDetailScreen'
 export const ANNOUNCEMENT_MODAL = 'lxm.AnnouncementModal'
 // export const SETTING_SCREEN = 'lxm.SettingScreen'
 export const TOAST_SCREEN = 'lxm.ToastScreen'
+// 全局下载进度浮层：挂在 RNN overlay 上，任何 push 页面（播放页/歌单页/设置）都能看到。
+// 不能用 Home 内的悬浮球代替 —— Home 被原生 push 页覆盖后整个视图树不在窗口上。
+export const DOWNLOAD_PROGRESS_SCREEN = 'lxm.DownloadProgressScreen'
+// 下载音质选择弹窗（单曲下载时按设置项 download.askQuality 决定是否弹出）
+export const DOWNLOAD_QUALITY_MODAL = 'lxm.DownloadQualityModal'

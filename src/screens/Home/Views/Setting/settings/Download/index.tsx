@@ -12,6 +12,7 @@ import SubTitle from '../../components/SubTitle'
 import DownloadPath from '@/screens/Home/Views/Setting/settings/Download/DownloadPath.tsx'
 import IsWriteAlias from '@/screens/Home/Views/Setting/settings/Download/IsWriteAlias.tsx'
 import DownloadQuality from '@/screens/Home/Views/Setting/settings/Download/DownloadQuality.tsx'
+import IsAskQuality from '@/screens/Home/Views/Setting/settings/Download/IsAskQuality.tsx'
 
 export default memo(() => {
   const t = useI18n()
@@ -21,6 +22,7 @@ export default memo(() => {
       {/* <IsEnable /> */}
       <DownloadPath />
       <DownloadQuality />
+      <IsAskQuality />
       <SubTitle title={t('setting_download_options_title')}>
         <IsWriteTags />
         <IsWriteAlias />

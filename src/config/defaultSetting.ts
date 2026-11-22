@@ -233,6 +233,9 @@ const defaultSetting: LX.AppSetting = {
   'download.writePicture': true,
   'download.writeAlias': false,
   'download.quality': '128k',
+  // 2026-11-22：点「下载」时先弹音质选择（单曲下载；批量下载不弹，避免刷屏）。
+  // 默认开：之前点下载只有一条 2 秒 toast，用户往往没看见就按设置里的音质下了。
+  'download.askQuality': true,
 
   'sync.enable': false,
   'sync.webdav.enable': false,
