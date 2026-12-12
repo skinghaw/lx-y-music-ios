@@ -100,6 +100,33 @@ export default () => {
     return true
   }
 
+  // —— 时钟与引擎对账参数（移植自 LX-F 原生版，2026-12-12）——
+  //
+  // LX-F 这一轮的实测结论只有一句：**歌词时钟必须跟引擎，不能自己说了算**。
+  // 原生版为此删掉了整套外推。RN 侧不能全删（桥只有 4Hz/1Hz），但把它量化为两条纪律：
+  //
+  // ① 引擎报的位置比 UI 时钟往回退：
+  //    ≤250ms 算抖动（4Hz 采样抖动、分片边界、桥往返），丢弃，免得逐字高亮往回闪；
+  //    **>250ms 不是抖动**，是时钟与引擎真的不同步（seek 落在目标之前、被外部拉回、
+  //    长暂停后引擎换了缓冲），必须立刻按引擎重锚。
+  //    此前这里的阈值写的是 **2 秒** —— 等于把「差 0.25~2s」的真实回退全部当抖动丢掉，
+  //    UI 时钟被钉在旧位置一直不回来，用户看到的就是「拖完/卡一下之后歌词永久快半句」。
+  //    这正是 LX-F 那边「抗回退守卫吃掉真实回退 → 永久错位」的同一个坑。
+  const CLOCK_REWIND_JITTER_MS = 250
+  // ② seek 落点确认容差：0.35s（此前 1.5s）。
+  //    1.5s 的宽容会把「seek 还没生效时的旧位置」当成「已经落点」，于是把时钟锚在
+  //    错误的位置上；落点后来再准，也已经被这次误锚覆盖。0.35s 与原生版
+  //    `finishSeek` 的判定同量级（那里是 0.25~0.4s）。
+  const SEEK_LAND_TOLERANCE_S = 0.35
+  let lastClockLogAt = 0
+  // 时钟类日志统一出口：同一条链路会每秒触发，节流到 1s，避免刷爆日志。
+  const logClock = (msg: string) => {
+    const now = Date.now()
+    if (now - lastClockLogAt < 1000) return
+    lastClockLogAt = now
+    console.log('###LXClock### ' + msg)
+  }
+
   // 快慢双路径：
   // - 快路径：原生歌词时钟 4Hz 外推位置事件（仅前台播放时发布），免桥接查询直接
   //   驱动进度 UI 与歌词行同步；
@@ -153,8 +180,18 @@ export default () => {
       // → 进度条/时间标签/歌词监听器）——否则进度条先跳回旧位置、窗口结束后再
       // 跳回落点，表现为快进/快退后进度条抽帧。只拦截 UI 发布；歌词时钟不干涉，
       // 继续跟随正在出声的旧音频（对齐上游：seek 不碰歌词，等引擎出声才重锚）。
-      if (seekTargetPosition != null && Date.now() < seekHoldUntil) {
-        if (Math.abs(position - seekTargetPosition) >= 1.5) return
+      if (seekTargetPosition != null) {
+        const seekTarget = seekTargetPosition
+        const delta = Math.abs(position - seekTarget)
+        const landed = delta < SEEK_LAND_TOLERANCE_S
+        if (!landed && Date.now() < seekHoldUntil) {
+          // 还在 seek 生效窗口内，且引擎报的仍是离目标很远的旧位置：不发布
+          return
+        }
+        if (!landed) {
+          // 窗口到期仍没落到目标附近：以引擎为准（落点以播放器为准），并留一条证据
+          logClock(`seek 落点偏离 ${(position - seekTarget).toFixed(2)}s（目标 ${seekTarget.toFixed(2)}s → 实际 ${position.toFixed(2)}s），以引擎位置重锚`)
+        }
         seekTargetPosition = null
         seekHoldUntil = 0
       }
@@ -851,22 +888,32 @@ export default () => {
     if (isDraggingNow()) return
     if (!playerState.isPlay || !playerState.musicInfo.id) return
     if (seekTargetPosition != null) {
-      if (Date.now() < seekHoldUntil) {
+      const seekTarget = seekTargetPosition
+      const delta = Math.abs(position - seekTarget)
+      if (delta < SEEK_LAND_TOLERANCE_S) {
         // 硬保证对齐（≈上游 playing，4Hz 粒度）：位置事件已看到引擎到达落点——
         // 立即清窗并重锚，不等 1s 慢校准。syncFromEngine 自带全套守卫（代际/状态）。
-        if (Math.abs(position - seekTargetPosition) < 1.5) {
-          seekTargetPosition = null
-          seekHoldUntil = 0
-          syncFromEngine(playerState.musicInfo.id)
-        } else return
-      } else {
         seekTargetPosition = null
         seekHoldUntil = 0
+        syncFromEngine(playerState.musicInfo.id)
+      } else if (Date.now() < seekHoldUntil) {
+        return
+      } else {
+        // 窗口到期仍未落到目标附近：落点以引擎为准，也要重锚一次，
+        // 否则时钟会一直挂在旧锚点上，歌词跟着旧位置走。
+        logClock(`seek 落点偏离 ${(position - seekTarget).toFixed(2)}s（目标 ${seekTarget.toFixed(2)}s → 实际 ${position.toFixed(2)}s），以引擎位置重锚`)
+        seekTargetPosition = null
+        seekHoldUntil = 0
+        syncFromEngine(playerState.musicInfo.id)
       }
     }
-    // 正常播放时（非 seek 期间）：位置单调递增，丢弃偶发向后倒跳的微抖动（< 2s 倒跳）
-    if (seekTargetPosition == null && position < playerState.progress.nowPlayTime && (playerState.progress.nowPlayTime - position) < 2) {
-      return
+    // 正常播放时（非 seek 期间）：位置应单调递增。
+    // ≤250ms 的回退是采样/分片抖动，丢弃免得高亮往回闪；
+    // >250ms 的回退是时钟与引擎真的不同步，必须重锚（见 CLOCK_REWIND_JITTER_MS 说明）。
+    if (seekTargetPosition == null && position < playerState.progress.nowPlayTime) {
+      const rewind = playerState.progress.nowPlayTime - position
+      if (rewind <= CLOCK_REWIND_JITTER_MS / 1000) return
+      logClock(`引擎位置回退 ${rewind.toFixed(2)}s（${playerState.progress.nowPlayTime.toFixed(2)}s → ${position.toFixed(2)}s），按引擎重新锚定`)
     }
     setNowPlayTime(position)
     audioClock.setAnchor(position * 1000, rate || settingState.setting['player.playbackRate'], true)
