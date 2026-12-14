@@ -170,19 +170,7 @@ compress: {
 
 ### 已知功能缺口（非缺陷，属未完成）
 
-- **YouTube 登录不可达**。`utils/musicSdk/yt` 与 `common.yt_cookie` 设置都在，`types/app.d.ts` 也声明了 `showYouTubeLogin` / `yt-cookie-set`，但缺少 4 个环节：①`event/appEvent.ts` 没有 `showYouTubeLogin()` 发射方法；②`components/login/YouTubeLoginManager.tsx` 从未挂载（`screens/Home/index.tsx` 里是一行注释）；③没有触发按钮（对比 `WebLoginBtn.tsx` 的网易 / QQ / 酷狗）；④`YouTubeLoginModal` 发出的 `yt-cookie-set` 事件**没有任何监听者**，cookie 不会写回设置。补齐等于新增功能，需产品侧定入口位置并真机验证 WebView 登录流程。
-
----
-
-## 7. 验收要求
-
-### 环境限制（Windows 开发时必读）
-
-Windows 上**不能**编译 iOS 安装包、**不能**运行 iOS 模拟器。替代方案：
-
-- Mac + Xcode：`npx react-native run-ios --simulator="..."`（iPhone / iPad 模拟器）
-- CI 构建：GitHub Actions（`macos-26` runner）产出 ipa 后真机安装
-- 本机只做静态校验：`npm run lint` / `lint:i18n` / `typecheck` / `sim`
+- **YouTube 登录不可达**。`utils/musicSdk/yt` 与 `common.yt_cookie` 设置都在，`types/app.d.ts` 也声明了 `showYouTubeLogin` / `yt-cookie-set`，但缺少 4 个环节：①`event/appEvent.ts` 没有 `showYouTubeLogin()` 发射方法；②`components/login/YouTubeLoginManager.tsx` 从未挂载（`screens/Home/index.tsx` 里是一行注释）；③没有触发按钮（对比 `WebLoginBtn.tsx` 的网易 / QQ / 酷狗）；④`YouTubeLoginModal` 发出的 `yt-cookie-set` 事件**没有任何监听者**，cookie 不会写回设置。补齐等于新增功能，需产品侧定入口位置并真机验证 WebView 登录## 
 
 ### 关键认知
 
